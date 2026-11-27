@@ -111,7 +111,7 @@ ASR 与对齐壳读上游产物时重验其 `identity.upstream["audio-16k.wav"]`
 - 参数错误与顶层未捕获异常（含写 `failure.json` 或 `stdout` 失败）均经同一格式器记 `ERROR` 后以退出码 2 退出，并在 `finally` 摘除 handler、恢复级别与告警捕获。
 - 三个壳的 logger 固定命名为 `kototoki.workers.<stage>`：以 `python -m` 运行时 `__name__` 是 `__main__`，不在 INFO 级的 `kototoki` 之下，每文件 INFO 行会被丢弃。
 - 壳记模型核对与加载耗时、每文件窗口数／失败数／推理秒数；单窗异常经可选 `on_error` 回调交由壳记 `WARNING`（不重复记两遍），并按每文件 `(异常类型, 文件, 行号)` 去重堆栈（首次附 `exc_info`，后续单行摘要，不记文字）；无异常的失败（`token_limit_reached`、`guard:*`）记单行 `WARNING`。
-- `protocol` 对单文件失败、`FatalWorkerError` 与启动失败记 ERROR（异常类型＋traceback）；启动失败行为 `[<stage>] startup failed: <类型>`，读 jobs 失败、还不知道阶段时为 `[worker] startup failed: <类型>`。
+- `protocol` 对单文件失败、`FatalWorkerError` 与启动失败记 ERROR（异常类型＋traceback）；启动失败行为 `[<stage>] worker startup failed: <类型>`（与运行日志同一事件名），读 jobs 失败、还不知道阶段时为 `[worker] worker startup failed: <类型>`。
 - stderr 侧文件里的相对秒自 worker 进程启动起算，不是自本次 `run` 起。
 - 推理模块不发日志；stdout 只留协议 JSON 行，`done` 行的数值字段由编排抄进运行日志。stderr 的存放与告警计数见[运行日志](run-logging-and-processes/run-log.md#运行日志)。
 
