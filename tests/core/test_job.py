@@ -716,7 +716,7 @@ class RunLogTests(JobCase):
         self.assertIn("ERROR    [run] ABORTED: OSError", third_text)
         self.assertIn("summary disk full", third_text)
 
-    def assert_signal_abort(self, signum: int, *, gpu_lock_held: bool) -> None:
+    def assert_signal_abort(self, *, gpu_lock_held: bool) -> None:
         """信号终止后的共同断言：运行日志有 ABORTED（无 traceback）与 summary，锁已释放。"""
         (log,) = self.run_logs()
         text = log.read_text(encoding="utf-8")
@@ -738,8 +738,27 @@ class RunLogTests(JobCase):
         with self.assertRaises(job.TerminatedBySignal) as raised:
             self.run_job(config, sleep=sleep)
         self.assertEqual(raised.exception.signum, signal.SIGTERM)
-        self.assert_signal_abort(signal.SIGTERM, gpu_lock_held=False)
+        self.assert_signal_abort(gpu_lock_held=False)
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_second_signal_during_cleanup_does_not_add_second_aborted_line(self) -> None:
+        self.make_inputs("a.mkv")
+        config = replace(self.config, run=replace(self.config.run, stable_check_s=5.0))
+        real_log_summary = job._log_summary
+
+        def sleep(seconds: float) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        def summary_after_second_signal(summary) -> None:
+            os.kill(os.getpid(), signal.SIGHUP)
+            real_log_summary(summary)
+
+        with mock.patch("kototoki.job._log_summary", summary_after_second_signal), \
+                self.assertRaises(job.TerminatedBySignal):
+            self.run_job(config, sleep=sleep)
+        self.assert_signal_abort(gpu_lock_held=False)
+        (log,) = self.run_logs()
+        self.assertEqual(log.read_text(encoding="utf-8").count("[run] ABORTED"), 1)
 
     def test_sighup_during_gpu_stage_reaches_run_log_and_releases_both_locks(self) -> None:
         self.make_inputs("a.mkv")
@@ -754,7 +773,7 @@ class RunLogTests(JobCase):
                 self.assertRaises(job.TerminatedBySignal) as raised:
             self.run_job()
         self.assertEqual(raised.exception.signum, signal.SIGHUP)
-        self.assert_signal_abort(signal.SIGHUP, gpu_lock_held=True)
+        self.assert_signal_abort(gpu_lock_held=True)
         self.assertIs(signal.getsignal(signal.SIGHUP), before)
 
     def test_main_maps_signal_termination_to_128_plus_signal_number(self) -> None:

@@ -824,13 +824,22 @@ def _cleanup_run(summary: Summary, gpu_lock: ProcessLock | None, work_lock: Proc
         _cleanup_step(_log_summary, summary)
 
 
+_TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def _ignore_termination_signals() -> None:
+    for signum in _TERMINATION_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
 @contextlib.contextmanager
 def _signals_as_exceptions() -> Iterator[None]:
     """`run` 期间把 SIGTERM、SIGHUP 转成 `TerminatedBySignal`；退出时复原进入前的 handler。只能在主线程调用。"""
     def raise_terminated(signum: int, frame: Any) -> None:
+        _ignore_termination_signals()  # 一次终止只抛一次：清理期间再来的信号直接丢弃，不产生第二条 ABORTED
         raise TerminatedBySignal(signum)
 
-    previous = {signum: signal.signal(signum, raise_terminated) for signum in (signal.SIGTERM, signal.SIGHUP)}
+    previous = {signum: signal.signal(signum, raise_terminated) for signum in _TERMINATION_SIGNALS}
     try:
         yield
     finally:
@@ -843,22 +852,29 @@ def run(config: Config, *, worker_command: Callable[[str, Path], list[str]] = wo
     """跑完一批；工作根锁冲突抛 `WorkLocked`，GPU 锁冲突抛 `GpuLocked`，收到 SIGTERM／SIGHUP 抛 `TerminatedBySignal`
     （已完成的 CPU 产物保留，可续跑）。信号处理在取工作根锁之前装上，返回或抛出后复原。"""
     with _signals_as_exceptions():
-        return _run_locked(config, worker_command, sleep, console)
+        return _run_with_locks(config, worker_command, sleep, console)
 
 
-def _run_locked(config: Config, worker_command: Callable[[str, Path], list[str]],
-                sleep: Callable[[float], None], console: TextIO | None) -> Summary:
+def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[str]],
+                      sleep: Callable[[float], None], console: TextIO | None) -> Summary:
     input_dir = config.paths.input_dir
     root = artifacts.work_root(config.paths.work_dir, input_dir)
     work_lock = ProcessLock(root / artifacts.LOCK, "work directory lock",
                             {"config": str(config.source), "input_dir": str(input_dir)})
+    # 取锁到进入 try 之间屏蔽终止信号：信号只会挂起，到 try 内第一句解除屏蔽时才投递，
+    # 因此"锁已取到、释放保证还没生效"的窗口里不会被打断而漏锁。
+    signal.pthread_sigmask(signal.SIG_BLOCK, _TERMINATION_SIGNALS)
     try:
         work_lock.acquire(break_stale=config.break_stale_lock)
-    except LockError as error:
-        raise WorkLocked(str(error)) from error
+    except BaseException as error:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATION_SIGNALS)
+        if isinstance(error, LockError):
+            raise WorkLocked(str(error)) from error
+        raise
     summary = Summary()
     work_released = False
     try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATION_SIGNALS)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         with _run_logging(root / f"run-{stamp}.log", console):
             gpu_lock: ProcessLock | None = None
@@ -882,6 +898,9 @@ def _run_locked(config: Config, worker_command: Callable[[str, Path], list[str]]
                 _log_aborted(error)
                 raise
             finally:
+                # 清理期间忽略终止信号（handler 由 `_signals_as_exceptions` 退出时复原），
+                # 且先忽略再置 work_released，之后的信号不会打断两把锁的释放登记。
+                _ignore_termination_signals()
                 work_released = True
                 _cleanup_run(summary, gpu_lock, work_lock)
     finally:
