@@ -61,6 +61,6 @@ covers:
 - 测试（core，`mise run test`）：
   - `tests/core/test_logs.py`：`format_error` 空消息/多行/总长截断、`path_label` 与 `failure_kind` 最内层帧提取。
   - `tests/core/test_job.py` 的 `InvariantTests` 断言转写、译文与专名文字不进运行日志与 worker stderr 日志。
-  - `tests/core/test_job.py` 的 `RunLogTests` 覆盖编排统一日志出口：启动与锁释放未捕获异常落入 `run-*.log`、跨进程 `work_id`/`pid` 与 `stderr.log` 分隔行关联、未知进度事件 `id` 回退保留原 `id`、退出码 1/2 合并单条 `WARNING` 指针、`ffmpeg=unavailable` 诊断、媒体 `stderr` 告警、既有产物读错 `WARNING`、覆盖 `INFO` 审计，Strata 不可用免重复 traceback，以及信号终止（扫描中 SIGTERM、GPU 阶段中 SIGHUP）：运行日志有 `ABORTED` 与 `[summary]`、两把锁已释放、handler 复原；`__main__.main` 把 `TerminatedBySignal` 映射为 128＋信号编号（用例均在 `RunLogTests`）。
+  - `tests/core/test_job.py` 的 `RunLogTests` 覆盖编排统一日志出口：启动与锁释放未捕获异常落入 `run-*.log`、跨进程 `work_id`/`pid` 与 `stderr.log` 分隔行关联、未知进度事件 `id` 回退保留原 `id`、退出码 1/2 合并单条 `WARNING` 指针、`ffmpeg=unavailable` 诊断、媒体 `stderr` 告警、既有产物读错 `WARNING`、覆盖 `INFO` 审计，Strata 不可用免重复 traceback，以及信号终止（扫描中 SIGTERM、GPU 阶段中 SIGHUP）：有 `ABORTED` 与 `[summary]`、锁已释放、handler 复原，`__main__.main` 返回 128＋信号编号。
 - 仍未由离线日志测试覆盖：行格式与墙钟跳变下的相对秒、`KeyboardInterrupt` 无 traceback、同失败去重 traceback 细粒度断言、破残留锁与 `warnings.warn` 进日志、第三方 logger 前缀、handler 复原及各阶段数值字段与媒体告警。
 - 测试（full，`mise run test-full`）：没有覆盖运行日志的用例（`tests/full/test_media_ffmpeg.py` 不再断言补入告警）。
