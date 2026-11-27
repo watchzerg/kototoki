@@ -16,6 +16,7 @@ covers:
 
 - 0 全部成功；1 有文件失败（其余照常发布）；2 配置、输入目录或工作目录不可用；3 同一目标目录已有编排器在运行（`WorkLocked`，`EXIT_WORK_LOCKED`）。
 - 4 GPU 锁冲突（`GpuLocked`）：整批结束，完整规则见[运行时规则](runtime-rules.md)的“锁”。
+- 128＋信号编号：运行期间收到 SIGTERM（143）或 SIGHUP（129，如 `systemctl --user stop`）。`job.run` 只在运行期间把这两个信号转成 `TerminatedBySignal`（`BaseException` 子类），按“逃出流程的异常”收尾（运行日志 `[run] ABORTED` 与 `[summary]`、两把锁释放、handler 复原），`__main__` 换算退出码，不进 `EXIT_*` 常量表；装在取工作根锁之前。
 - 源文件旁已有字幕而跳过、仍在写入的文件不改变退出码，后者只告警。
 
 **流程**（阶段 × 整批）：
@@ -60,7 +61,7 @@ covers:
     - `ScanTests`：扫描过滤与排序、字幕发布在源文件旁、同目录同名主干的后一文件失败、大小采样决定稳定性、源文件旁已有字幕则跳过。
     - `StageTests`／`IsolationTests`／`ResumeTests`：整批按阶段顺序再翻译、发布；崩溃文件隔离且 worker 为后续文件重启；无语音发布空字幕并跳过后续阶段；中断后续跑只补缺失阶段；字幕被删后不取 GPU 锁而重新发布。
     - `LockTests`：GPU 锁冲突时保留 CPU 阶段产物。`InvariantTests`：转写、译文与专名文字不进日志与 stderr 文件；禁止导入清单；输入与工作目录检查。
-  - 同文件的 `NamesTests`（换表身份后在同一 session 上重译）、`EmbeddedSubtitleTests`（开关关掉走 STT、不可用字幕轨带 WARNING 回退）与 `RunLogTests`（取工作锁后初始化与锁释放未捕获异常落入运行日志、跨进程 `work_id`/`pid` 关联与未知事件 `id` 回退、退出码 1/2 指针合并去重）；它们的细节分别见[专名一致性](../name-consistency.md#代码与验证入口)、[内嵌字幕](../config-and-media/embedded-subtitles.md#代码与验证入口)与[运行日志](../run-logging-and-processes/run-log.md#代码与验证入口)。
+  - 同文件的 `NamesTests`（换表身份后在同一 session 上重译）、`EmbeddedSubtitleTests`（开关关掉走 STT、不可用字幕轨带 WARNING 回退）与 `RunLogTests`（取工作锁后初始化与锁释放未捕获异常落入运行日志、跨进程 `work_id`/`pid` 关联与未知事件 `id` 回退、退出码 1/2 指针合并去重、信号终止收尾）；它们的细节分别见[专名一致性](../name-consistency.md#代码与验证入口)、[内嵌字幕](../config-and-media/embedded-subtitles.md#代码与验证入口)与[运行日志](../run-logging-and-processes/run-log.md#代码与验证入口)。
   - 测试精简（2026-11-22）后不再有测试覆盖：
     - 扫描与发布：`register_work_dir` 异常与早失败释放工作根锁、`stable_files` 单元、续跑后全部跳过、发布期出现字幕不覆盖、发布不跨目录移动、发布失败不写审计记录、`published.json` 内容、工作根按输入目录键控。
     - 阶段与失败：子进程环境、`fatal`／启动失败／退出码 1 缺事件的重启规则、读 worker 输出时中断回收 worker、无人处理的文件在发布失败、模型核对按阶段缓存、extract 失败与期间中断、临时文件清理、翻译失败隔离、`next_stage`／`advance` 调用次数、`media` hash 变而 PCM 不变时下游仍当前。

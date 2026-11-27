@@ -48,12 +48,12 @@ covers:
 - **运行的首尾**（`job.run`）：
   - 进入日志上下文后第一行是 INFO `[run] start: config=<配置文件> input=<输入目录> engine=<engine> ffmpeg=<版本>`（`media.probe_ffmpeg_version` 取不到时为 `unavailable`，紧随其后记 WARNING 给出可执行路径与具体失败原因；不记模型 SHA 与 commit）。
   - 锁：工作根锁在日志挂接之前取得，破了残留锁时进入日志上下文后补记（若破锁删旧锁后创建新锁失败，由锁层记 WARNING 并在 `LockError` 中保留旧锁摘要）；GPU 锁取得时记 INFO `[lock] GPU acquired: <路径>`。任一把锁破除了残留锁（`KOTOTOKI_BREAK_STALE_LOCK=1`）时记 WARNING `[lock] replaced stale <work directory lock|GPU lock> (pid <n>[, worker_stage <s>][, server_pid <n>][, <error>])`，旧锁没有整数 pid 时写 `(no owner pid)`；证据另在新锁文件的 `replaced_stale_lock` 里，锁释放即删。
-  - 任何逃出流程（含初始化、`record_input` 与收尾锁释放）的异常（Ctrl+C、`GpuLocked`、Strata 启停异常、未预期的 `OSError` 等 `BaseException`）在日志上下文内记 ERROR `[run] ABORTED: <异常类型>`，`KeyboardInterrupt` 不带 traceback，其余带；随后原样抛出，退出码不变。
+  - 任何逃出流程（含初始化、`record_input` 与收尾锁释放）的异常（Ctrl+C、收到 SIGTERM／SIGHUP、`GpuLocked`、Strata 启停异常、未预期的 `OSError` 等 `BaseException`）在日志上下文内记 ERROR `[run] ABORTED: <异常类型>`，`KeyboardInterrupt` 与信号终止（`TerminatedBySignal`，消息带信号编号）不带 traceback（traceback 只指向被打断的那行，无排障价值），其余带；随后原样抛出。信号处理只在 `job.run` 内安装（取工作根锁之前），退出时复原，所以取锁之后、进日志上下文之前收到信号也不留锁。
   - `[summary]` 的两类行（总计行与逐个 `failed at <stage>` 行）在任何退出路径都写，中断时写已知的计数。
 - **编排的计划与复用行**：extract 复用已有派生 WAV（`probe.json` 当前、跳过提取）时 done 行追加 ` (reused)`；计划之后一行 INFO `[plan] N file(s) resume at: vad 3, names 2, translate 7, publish 1`，按阶段链顺序只列非零项（`publish` 是无语音直接发布），没有文件时为 `none`。既有产物无法读取或解析时 `is_current` 记 WARNING，覆盖既有产物、字幕、解码日志或派生 WAV 时记 INFO（含对象与原因），产物缺失或仅因身份字段不符重算时不单记差异明细。
 - **编排的翻译结果行**：每文件 `[translate] done <相对路径>[ (resumed)]: N cue(s), U untranslated, T.Ts`；`(resumed)` 表示全部批次早已完成、本次只读回译文未用模型；未翻译数大于 0 时为 WARNING。翻译子系统自己的行见[翻译子系统](../translation-subsystem.md)。
 - **子进程噪声**：`job.child_env` 在离线变量之外合入 `job.QUIET_ENV`（`TQDM_DISABLE=1`、`HF_HUB_DISABLE_PROGRESS_BARS=1`、`TRANSFORMERS_VERBOSITY=warning`），让 worker stderr 只留日志行；这组变量归编排。
-- **启动早期错误**：用法与配置错误、工作根锁冲突由 `__main__` 打印到 stderr（控制台流设 `errors="backslashreplace"`），以退出码区分，不写成日志行。GPU 锁冲突不属此类：它在 scan、extract 之后才可能发生，运行日志以 `[run] ABORTED: GpuLocked` 与 `[summary]` 收尾，`__main__` 另把原因打印到 stderr，退出码仍是 4。
+- **启动早期错误**：用法与配置错误、工作根锁冲突由 `__main__` 打印到 stderr（控制台流设 `errors="backslashreplace"`），以退出码区分，不写成日志行。GPU 锁冲突不属此类：它在 scan、extract 之后才可能发生，运行日志以 `[run] ABORTED: GpuLocked` 与 `[summary]` 收尾，`__main__` 另把原因打印到 stderr，退出码仍是 4。信号终止同样不属此类：运行日志已有 `ABORTED`，`__main__` 不再打印，只把退出码算成 128＋信号编号（SIGTERM 为 143）。
 
 ## 代码与验证入口
 
@@ -61,6 +61,6 @@ covers:
 - 测试（core，`mise run test`）：
   - `tests/core/test_logs.py`：`format_error` 空消息/多行/总长截断、`path_label` 与 `failure_kind` 最内层帧提取。
   - `tests/core/test_job.py` 的 `InvariantTests` 断言转写、译文与专名文字不进运行日志与 worker stderr 日志。
-  - `tests/core/test_job.py` 的 `RunLogTests` 覆盖编排统一日志出口：启动与锁释放未捕获异常落入 `run-*.log`、跨进程 `work_id`/`pid` 与 `stderr.log` 分隔行关联、未知进度事件 `id` 回退保留原 `id`、退出码 1/2 合并单条 `WARNING` 指针、`ffmpeg=unavailable` 诊断、媒体 `stderr` 告警、既有产物读错 `WARNING`、覆盖 `INFO` 审计，以及 Strata 不可用免重复 traceback。
+  - `tests/core/test_job.py` 的 `RunLogTests` 覆盖编排统一日志出口：启动与锁释放未捕获异常落入 `run-*.log`、跨进程 `work_id`/`pid` 与 `stderr.log` 分隔行关联、未知进度事件 `id` 回退保留原 `id`、退出码 1/2 合并单条 `WARNING` 指针、`ffmpeg=unavailable` 诊断、媒体 `stderr` 告警、既有产物读错 `WARNING`、覆盖 `INFO` 审计，Strata 不可用免重复 traceback，以及信号终止（扫描中 SIGTERM、GPU 阶段中 SIGHUP）：运行日志有 `ABORTED` 与 `[summary]`、两把锁已释放、handler 复原；`__main__.main` 把 `TerminatedBySignal` 映射为 128＋信号编号（用例均在 `RunLogTests`）。
 - 仍未由离线日志测试覆盖：行格式与墙钟跳变下的相对秒、`KeyboardInterrupt` 无 traceback、同失败去重 traceback 细粒度断言、破残留锁与 `warnings.warn` 进日志、第三方 logger 前缀、handler 复原及各阶段数值字段与媒体告警。
 - 测试（full，`mise run test-full`）：没有覆盖运行日志的用例（`tests/full/test_media_ffmpeg.py` 不再断言补入告警）。
