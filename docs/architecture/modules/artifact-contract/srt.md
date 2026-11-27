@@ -9,7 +9,7 @@ covers:
 ## 行为规格
 
 
-- 解析与渲染复制自 `archive/2026-11-18-pre-research-restructure:experiments/translation_flow/srt.py`，严格性不变（重复编号、坏时间行、非正时长、空文字行报错），但空白输入解析为零条目、零条目渲染为空串。读取容忍 UTF-8 BOM。
+- 解析与渲染源自 `archive/2026-11-18-pre-research-restructure:experiments/translation_flow/srt.py`。重复编号、坏时间行、非正时长或空字幕报错。解析忽略文件末尾的空白行，行内可含空格和制表符，字幕正文中的空格原样保留。空白输入解析为零条目，零条目渲染为空串。读取容忍 UTF-8 BOM。
 - `format_srt_ms([(start_ms, end_ms, text), ...])` 从 1 编号写出整数毫秒条目；时长非正即报错。日文 cue 与内嵌字幕清洗都用它。
 - 秒到毫秒由调用方先用 `milliseconds` 取整：`floor(x*1000+0.5)`，不用 `round`。
 - 字幕文字规则唯一出处 `subtitle_text_problem`，含翻译回复解析在内共用。
@@ -19,6 +19,6 @@ covers:
 ## 代码与验证入口
 
 - 代码：`kototoki/srt.py`。
-- `tests/core/test_srt.py`：毫秒取整为四舍五入而非银行家舍入、编号与时间行格式、畸形输入被严格解析拒绝、渲染保留编号与时间行与多行文字、译文不完整时抛出带报告的错误、`write_srt` 覆盖既有文件时记 `INFO` 审计。
+- `tests/core/test_srt.py` 覆盖毫秒取整、编号与时间行格式、畸形输入、带末尾空白行的 CRLF 字幕、保留编号与多行文字的渲染、译文不完整时的错误报告，以及覆盖既有文件时的 `INFO` 审计。
 - 测试精简（2026-11-22）后不再有测试覆盖：
-  - SRT：空 SRT、`srt_time` 拒绝负数、非正取整时长、空行文字、CRLF 归一、SHA 校验与 BOM 容忍。
+  - SRT：空 SRT、`srt_time` 拒绝负数、非正取整时长、SHA 校验与 BOM 容忍。

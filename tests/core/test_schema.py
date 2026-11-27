@@ -32,6 +32,12 @@ class ValidateTranscriptTests(unittest.TestCase):
             with self.subTest(document=document), self.assertRaises(ValueError):
                 validate_transcript(document)
 
+    def test_rejects_boolean_character_bounds(self):
+        for start, end in ((False, 1), (0, True)):
+            unit = {"char_start": start, "char_end": end, "granularity": "character"}
+            with self.subTest(unit=unit), self.assertRaisesRegex(ValueError, "character ranges"):
+                validate_transcript({"schema_version": 1, "text": "あ", "units": [unit]})
+
 
 
 class ValidateWindowsTests(unittest.TestCase):

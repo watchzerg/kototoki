@@ -97,21 +97,45 @@ class ProcessLockTests(unittest.TestCase):
         self.assertIn("owner mismatch", logs.records[0].getMessage())
         self.assertTrue(self.path.exists())
 
-    def test_break_stale_open_failure_retains_removed_lock_info(self) -> None:
-        old = {"pid": OTHER_PID, "pid_created": 7, "worker_stage": "asr", "owner": "kototoki"}
-        self.write(json.dumps(old))
-        with mock.patch("kototoki.procs.os.open", side_effect=FileExistsError("concurrent")), \
-                self.assertLogs("kototoki.procs", "WARNING") as logs, \
-                self.assertRaises(LockError) as raised:
-            self.lock().acquire(break_stale=True)
-        self.assertFalse(self.path.exists())  # 旧锁确实已被删除
-        for text in (str(raised.exception), logs.records[0].getMessage()):
-            self.assertIn(str(OTHER_PID), text)
-            self.assertIn("worker_stage=asr", text)
-            self.assertIn("FileExistsError", text)
+    def test_unreadable_lock_refuses_replacement(self) -> None:
+        text = json.dumps({"pid": OTHER_PID})
+        self.write(text)
+        lock = self.lock()
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(LockError, "PermissionError: denied"):
+                lock.acquire(break_stale=True)
+        self.assertFalse(lock.held)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), text)
+
+    def test_failed_publication_preserves_stale_lock_and_leaves_no_empty_lock(self) -> None:
+        lock = self.lock()
+        with mock.patch.object(procs.os, "replace", side_effect=OSError("publication failed")):
+            with self.assertRaisesRegex(LockError, "publication failed"):
+                lock.acquire()
+            self.assertEqual(list(self.path.parent.iterdir()), [])
+
+            old = {"pid": OTHER_PID, "pid_created": 7, "worker_stage": "asr"}
+            self.write(json.dumps(old))
+            with self.assertRaisesRegex(LockError, "publication failed"):
+                lock.acquire(break_stale=True)
+            self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertFalse(lock.held)
+        self.assertEqual(self.read(), old)
 
 
 class ProcessIdentityTests(unittest.TestCase):
+    def test_start_time_parses_arbitrary_bytes_in_process_name(self) -> None:
+        stat = b"123 (\xff process) name) S " + b"0 " * 18 + b"12345 0"
+        with mock.patch.object(Path, "read_bytes", return_value=stat):
+            self.assertEqual(procs.process_created(123), 12345)
+
+    def test_start_time_permission_failure_preserves_live_owner(self) -> None:
+        with (
+            mock.patch.object(procs.os, "kill", side_effect=PermissionError("different user")),
+            mock.patch.object(Path, "read_bytes", side_effect=PermissionError("hidden by procfs")),
+        ):
+            self.assertTrue(procs.process_matches(OTHER_PID, 12345))
+
     def test_start_time_identifies_this_process(self) -> None:
         created = procs.process_created(os.getpid())
         self.assertIsInstance(created, int)

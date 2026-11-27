@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import shutil
@@ -177,13 +178,39 @@ def _typed(section: str, key: str, value: Any, default: Any) -> Any:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigError(f"{where} must be an integer")
     elif isinstance(default, float):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ConfigError(f"{where} must be a number")
+        if not _finite_number(value):
+            raise ConfigError(f"{where} must be a finite number")
         value = float(value)
     elif isinstance(default, list):
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             raise ConfigError(f"{where} must be a list of nonempty strings")
     return value
+
+
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def validate_cue_rules(rules: Mapping[str, Any]) -> None:
+    """配置读取与 cue 构建共用的分句规则校验。"""
+    defaults = DEFAULTS["cues"]
+    if rules.keys() != defaults.keys():
+        raise ConfigError(f"cue rules must have exactly the keys {sorted(defaults)}")
+    for key, default in defaults.items():
+        if isinstance(default, (int, float)):
+            _typed("cues", key, rules[key], default)
+    if rules["max_chars"] < 1:
+        raise ConfigError("[cues] max_chars must be a positive integer")
+    if rules["max_duration_s"] <= 0:
+        raise ConfigError("[cues] max_duration_s must be positive")
+    for key in ("min_duration_s", "max_gap_s", "lead_out_s"):
+        if rules[key] < 0:
+            raise ConfigError(f"[cues] {key} must be nonnegative")
 
 
 def load(path: Path, *, environ: Mapping[str, str] = os.environ) -> Config:
@@ -215,7 +242,7 @@ def load(path: Path, *, environ: Mapping[str, str] = os.environ) -> Config:
                 if found is None:
                     raise ConfigError(f"[paths] {key}: {value!r} not found on PATH; install ffmpeg "
                                       "(sudo apt install ffmpeg) or set a path")
-                value = Path(found)
+                value = Path(found).resolve()
             elif (section, key) in PATH_KEYS:
                 value = (base / value).resolve()
             values[section, key] = value
@@ -229,6 +256,10 @@ def load(path: Path, *, environ: Mapping[str, str] = os.environ) -> Config:
         raise ConfigError(f"[stt] engine must be one of {', '.join(ENGINES)}, got {engine!r}")
     if values["run", "extract_workers"] < 1:
         raise ConfigError("[run] extract_workers must be at least 1")
+    if values["run", "stable_check_s"] < 0:
+        raise ConfigError("[run] stable_check_s must be nonnegative")
+    cue_rules = {key: values["cues", key] for key in DEFAULTS["cues"]}
+    validate_cue_rules(cue_rules)
     for section in ("translate", "names"):  # Strata 只接受正整数 seed
         if not 0 < values[section, "seed"] < 2**31:
             raise ConfigError(f"[{section}] seed must be a positive integer below 2**31")
@@ -243,7 +274,7 @@ def load(path: Path, *, environ: Mapping[str, str] = os.environ) -> Config:
         engine=engine,
         models=Models(vad=values["vad", "model"], w0=values["asr.w0", "model"], x0=values["asr.x0", "model"],
                       align=values["align", "model"]),
-        cues=CueRules(**{key: values["cues", key] for key in DEFAULTS["cues"]}),
+        cues=CueRules(**cue_rules),
         translate=TranslateConfig(seed=values["translate", "seed"]),
         names=NamesConfig(seed=values["names", "seed"]),
         gpu_lock=GPU_LOCK,

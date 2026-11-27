@@ -14,7 +14,7 @@ covers:
 负责三块基础设施：
 
 - 产品运行日志的目的地、行格式、级别与内容规则（`kototoki/logs.py` 的格式，挂接在 `job._run_logging`）
-- 进程原语——进程存活与身份、子进程随编排器退出、O_EXCL 锁文件（`kototoki/procs.py`）
+- 进程原语——进程存活与身份、子进程随编排器退出、锁文件（`kototoki/procs.py`）
 - 编排启动 GPU worker 子进程的命令、环境与崩溃判定（`job._launch`、`job.run_gpu_stage`、`workers/protocol.classify_launch`）。
 
 流程中何时取哪把锁、哪些文件进哪个阶段归[批次编排](batch-orchestration.md)；worker 内部归 [STT worker](stt-workers.md)；各模块具体写哪些日志行见各自模块页。模块边界只规定日志目的地与格式归编排（[责任边界](../module-boundaries.md#产品包的责任边界)），本页是这些规则的正文。上级：[架构总览](../INDEX.md)、[模块边界](../module-boundaries.md)。

@@ -15,9 +15,9 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
+import stat
 import sys
 import tomllib
 from typing import Any
@@ -27,7 +27,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from kototoki.artifacts import read_json, verify_model  # noqa: E402
+from kototoki.artifacts import verify_model  # noqa: E402
 
 MANIFEST = REPO / "assets.toml"
 MODELS_ROOT = REPO / ".local" / "models"
@@ -49,58 +49,21 @@ def _local(base: Path, relative: str) -> Path:
     return Path(base).joinpath(*PurePosixPath(relative).parts)
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        while chunk := stream.read(CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _cache_problem(cache: Path) -> str | None:
-    """检查验证缓存是否可读且为 JSON 对象；缺失不算错误。"""
-    cache = Path(cache)
-    if not cache.exists():
-        return None
-    try:
-        data = read_json(cache)
-    except (OSError, ValueError) as error:
-        return f"verify cache {cache}: {type(error).__name__}: {error}"
-    if not isinstance(data, dict):
-        return f"verify cache {cache}: TypeError: expected JSON object, got {type(data).__name__}"
-    return None
-
-
-def _is_cache_oserror(error: OSError, cache: Path) -> bool:
-    if not error.filename:
-        return False
-    target = Path(cache)
-    failed = Path(error.filename)
-    return failed == target or (failed.parent == target.parent and failed.name.startswith(f".{target.name}."))
-
-
 def check_files(base: Path, files: Mapping[str, Mapping[str, Any]], cache: Path) -> list[str]:
-    """逐文件核对大小与 SHA256（size+mtime 缓存）；返回问题清单，空表示全部一致。"""
+    """返回文件缺失或内容不符的问题清单。读取文件或读写缓存失败时抛出 OSError。"""
     problems: list[str] = []
-    cache_error = _cache_problem(cache)
-    if cache_error is not None:
-        problems.append(cache_error)
     for relative, expected in files.items():
         path = _local(base, relative)
-        if not path.is_file():
-            problems.append(f"{relative}: missing")
-            continue
         try:
-            size = path.stat().st_size
-            if size != expected["size"]:
-                problems.append(f"{relative}: size {size} != {expected['size']}")
-            elif cache_error is None:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise AssetError(f"{path}: expected a regular model file")
+            if info.st_size != expected["size"]:
+                problems.append(f"{relative}: size {info.st_size} != {expected['size']}")
+            else:
                 verify_model(path, expected["sha256"], cache)
-        except json.JSONDecodeError as error:
-            problems.append(f"verify cache {cache}: {type(error).__name__}: {error}")
-        except OSError as error:
-            prefix = f"verify cache {cache}" if _is_cache_oserror(error, cache) else relative
-            problems.append(f"{prefix}: {type(error).__name__}: {error}")
+        except FileNotFoundError:
+            problems.append(f"{relative}: missing")
         except ValueError as error:
             problems.append(f"{relative}: {type(error).__name__}: {error}")
     return problems
@@ -154,8 +117,6 @@ def download(url: str, target: Path, sha256: str, *, headers: Mapping[str, str] 
 def fetch_model(name: str, model: Mapping[str, Any], *, models_root: Path = MODELS_ROOT, cache: Path = VERIFY_CACHE,
                 endpoint: str = HF_ENDPOINT, environ: Mapping[str, str] = os.environ) -> str:
     """下载缺失或不符的文件（`<endpoint>/<repo>/resolve/<revision>/<file>`）；已一致的文件不动。"""
-    if cache_error := _cache_problem(cache):
-        raise AssetError(f"models.{name}: {cache_error}")
     base = Path(models_root) / model["dir"]
     pending: list[tuple[str, str]] = []
     for relative, entry in model["files"].items():
@@ -181,7 +142,11 @@ def verify(manifest: Mapping[str, Any], *, models_root: Path = MODELS_ROOT,
     """离线核对全部模型：{`models.<name>`: 问题清单}。"""
     report = {}
     for name, model in manifest.get("models", {}).items():
-        report[f"models.{name}"] = check_files(Path(models_root) / model["dir"], model["files"], cache)
+        try:
+            problems = check_files(Path(models_root) / model["dir"], model["files"], cache)
+        except (AssetError, OSError) as error:
+            problems = [f"{type(error).__name__}: {error}"]
+        report[f"models.{name}"] = problems
     return report
 
 

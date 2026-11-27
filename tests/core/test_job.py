@@ -370,6 +370,25 @@ class StageTests(JobCase):
 
 
 class IsolationTests(JobCase):
+    def test_speech_gate_isolates_invalid_vad_accounting(self) -> None:
+        self.make_inputs("a.mkv", "b.mkv", "c.mkv")
+        speech_gate = job.speech_gate
+
+        def corrupt_accounting(ctx, batch):
+            for relative, accounting in (("a.mkv", {}), ("b.mkv", {"speech_samples": False})):
+                path = self.work_dir(relative) / artifacts.VAD
+                payload = artifacts.read_json(path)
+                artifacts.atomic_write_json(path, {**payload, "accounting": accounting})
+            speech_gate(ctx, batch)
+
+        with mock.patch("kototoki.job.speech_gate", side_effect=corrupt_accounting):
+            summary = self.run_job()
+        self.assertEqual(summary.failed, {"a.mkv": "vad", "b.mkv": "vad"})
+        self.assertEqual(summary.published, ["c.mkv"])
+        self.assertEqual(self.launches("asr")[0]["ids"], self.ids("c.mkv"))
+        self.assertEqual(self.failure("a.mkv")["error_type"], "KeyError")
+        self.assertEqual(self.failure("b.mkv")["error_type"], "ValueError")
+
     def test_crash_isolated_and_worker_restarts_for_later_files(self) -> None:
         self.make_inputs(*FOUR)
         self.plan({"asr": {"f2.mkv": "crash"}})
@@ -420,8 +439,8 @@ class IsolationTests(JobCase):
         self.assertEqual((again.existing, again.published), (["a.mkv", "b.mkv", "c.mkv"], []))
         self.assertEqual(len(self.launches()), launches)
 
-    def test_non_json_stdout_forwarded_to_stderr(self) -> None:
-        # stdout 的非 JSON／非 dict 行与无换行尾行按 `[stdout] ` 转发到 stderr 日志，空行忽略，后续事件仍解析且不误计告警。
+    def test_stdout_without_progress_events_forwarded_to_stderr(self) -> None:
+        # stdout 的非事件行转发到 stderr，空行忽略，后续事件仍解析且不误计告警。
         self.make_inputs("a.mkv")
         self.plan({"vad": {"a.mkv": "empty"}})
         script = (
@@ -430,6 +449,7 @@ class IsolationTests(JobCase):
             "import fake_worker\n"
             "out = sys.stdout.buffer\n"
             "out.write(b'2026-10-18 12:00:00Z [    1.0s] WARNING  from stdout\\n   \\n\\n[1, 2]\\n\\xff bad utf8\\n')\n"
+            "out.write(b'{\"id\": []}\\n{\"event\": 5}\\n{\"event\": \"\"}\\n{\"event\": \"tick\"}\\n')\n"
             "out.flush()\n"
             "code = fake_worker.main(['fake_worker.py', sys.argv[2], '--jobs', sys.argv[3]])\n"
             "out.write(b'trailing no newline')\n"
@@ -445,6 +465,8 @@ class IsolationTests(JobCase):
         )
         self.assertEqual((summary.published, summary.failed), (["a.mkv"], {}))
         self.assertIn("[vad] done a.mkv: windows=1", console.getvalue())
+        self.assertIn("[vad] tick", console.getvalue())
+        self.assertNotIn("[vad] None", console.getvalue())
         self.assertNotIn("warning/error line(s)", console.getvalue())
         (stderr_log,) = self.work_root.glob("run-*-vad.stderr.log")
         raw = stderr_log.read_bytes()
@@ -456,6 +478,9 @@ class IsolationTests(JobCase):
             b"[stdout] 2026-10-18 12:00:00Z [    1.0s] WARNING  from stdout\n"
             b"[stdout] [1, 2]\n"
             b"[stdout] \xff bad utf8\n"
+            b'[stdout] {"id": []}\n'
+            b'[stdout] {"event": 5}\n'
+            b'[stdout] {"event": ""}\n'
             b"[stdout] trailing no newline\n",
         )
         self.assertEqual(job._count_stderr_problems(raw), 0)
@@ -658,6 +683,18 @@ class RunLogTests(JobCase):
     def warning_lines(self, text: str) -> list[str]:
         return [m[2] for line in text.splitlines() if (m := LOG_LINE.match(line)) and m[1] == "WARNING"]
 
+    def test_work_lock_released_when_acquire_raises_after_publication(self) -> None:
+        acquire = ProcessLock.acquire
+
+        def interrupted_acquire(lock: ProcessLock, *, break_stale: bool) -> None:
+            acquire(lock, break_stale=break_stale)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(ProcessLock, "acquire", interrupted_acquire), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_job()
+        self.assertFalse((self.work_root / artifacts.LOCK).exists())
+
     def test_uncaught_startup_and_lock_release_errors_reach_run_log(self) -> None:
         # 启动初始化（record_input）在取工作锁后失败：异常进 run-*.log 且释放工作根锁
         with mock.patch("kototoki.job.artifacts.record_input", side_effect=OSError("disk full")), \
@@ -684,7 +721,7 @@ class RunLogTests(JobCase):
 
         with mock.patch("kototoki.job._gpu_stages", side_effect=RuntimeError("gpu boom")), \
                 mock.patch.object(ProcessLock, "release", flaky_release), \
-                self.assertRaisesRegex(OSError, "work lock unlink boom"):
+                self.assertRaisesRegex(RuntimeError, "gpu boom"):
             self.run_job()
         self.assertFalse((self.work_root / artifacts.LOCK).exists())
         (second_log,) = self.run_logs()
@@ -703,8 +740,7 @@ class RunLogTests(JobCase):
                 released.append(lock.kind)
             real_release(lock)
 
-        with mock.patch("kototoki.job.run_gpu_stage", side_effect=RuntimeError("gpu boom")), \
-                mock.patch("kototoki.job._log_summary", side_effect=OSError("summary disk full")), \
+        with mock.patch("kototoki.job._log_summary", side_effect=OSError("summary disk full")), \
                 mock.patch.object(ProcessLock, "release", track_release), \
                 self.assertRaisesRegex(OSError, "summary disk full"):
             self.run_job()

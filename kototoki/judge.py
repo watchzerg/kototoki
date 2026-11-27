@@ -227,7 +227,7 @@ class WindowJudgement:
     identical: bool               # 两路规范化相同：text 为 w0 原文，不打分
     text_form: str                # 打分所用形式："raw" | "normalized" | "unscored"
     intervals: tuple[dict, ...]   # 每区间：w, x, kind, score_w, score_x, d, switched（最终是否取 x0）
-    guard: str | None             # "empty_result"：合并后为空而 w0 非空，回退 w0；"normalize_failed"：原文无法规范化，取 w0
+    guard: str | None             # "empty_result"：合并后为空而 w0 非空；"normalize_failed"：文本无法规范化。两者都回退 w0
 
 
 def judge_window(raw_w: str, raw_x: str, score: Callable[[list[str]], list[float]], *,
@@ -238,7 +238,8 @@ def judge_window(raw_w: str, raw_x: str, score: Callable[[list[str]], list[float
     没有区间被接受时 text 直接取 w0 原文（normalized 形式下也保留 w0 标点）。
     """
     try:
-        identical = normalize(raw_w).text == normalize(raw_x).text
+        normalized_w = normalize(raw_w).text
+        identical = normalized_w == normalize(raw_x).text
     except ValueError:
         return WindowJudgement(raw_w, False, "unscored", (), "normalize_failed")
     if identical:
@@ -255,8 +256,13 @@ def judge_window(raw_w: str, raw_x: str, score: Callable[[list[str]], list[float
         raise ValueError(f"scorer returned {len(scores)} scores for {len(intervals) + 1} texts")
     guard = None
     text = merge(hyp_w, intervals, picks, text_form, raw_w, raw_x) if any(picks) else raw_w
-    if not normalize(text).text and normalize(raw_w).text:
-        text, picks, guard = raw_w, [False] * len(picks), "empty_result"
+    try:
+        if not normalize(text).text and normalized_w:
+            guard = "empty_result"
+    except ValueError:
+        guard = "normalize_failed"
+    if guard is not None:
+        text, picks = raw_w, [False] * len(picks)
     records = tuple({"w": it.w, "x": it.x, "kind": it.kind, "score_w": score_w, "score_x": s,
                      "d": d, "switched": pick}
                     for it, s, d, pick in zip(intervals, scores[1:], ds, picks, strict=True))

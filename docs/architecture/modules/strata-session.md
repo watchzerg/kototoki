@@ -36,7 +36,7 @@ covers:
 3. 轮询可用内存（`/proc/meminfo` 的 `MemAvailable`）到 ≥ 50 GiB（`MIN_AVAILABLE_RAM_GIB`，2026-11-20 Linux smoke 重标：启动前可用 51.0 GiB 时专家区 46.84 GiB 仍锁进内存，门槛取比它低 1 GiB）；等满 180 s 仍不够只记 WARNING 照常启动；读 `/proc/meminfo` 遇 `OSError` 或缺项时限频记一次 WARNING 并直接跳过等待。
 4. 执行 `strata launch --no-tui --model iq3_s`（子进程里不点名模型时 Strata 以退出码 2 拒绝；`--model iq3_s` 即默认启动，ADR-0029「Strata session」）。执行失败或非零退出是 `InfraFailure`（消息带 stderr 末尾 300 字符）。
 5. 轮询 `--status` 到唯一一个 `ready` 的 launch（300 s，超时 `InfraFailure`，保留最近一次 `--status` 异常与 stderr 截尾；出现多于一个 launch 即 `StrataRefused`）。
-6. 接入检查（`probe`，ADR-0021「Q3 服务与运行顺序」），任一项不符即 `StrataRefused`：
+6. 接入检查（`probe`，ADR-0021「Q3 服务与运行顺序」），身份不符即 `StrataRefused`。CLI、HTTP 或配置读取与解析失败记为 `InfraFailure`，计入启动失败额度：
    - `strata --version` 属 0.2 版本线（以 `strata 0.2.` 开头）；实际版本与 build 只记进 `strata.json`，不进配方身份（ADR-0034「Strata 版本」）；
    - launch 服务于 `127.0.0.1:8080`；
    - run config 的 `model_name` 为 `qwen3.8-flash-next-iq3_s`、`--max-context 131072`；
@@ -47,9 +47,9 @@ covers:
 
 两类日志都只读启动前记下的长度之后新写的部分。进入过程中任何异常（含被中断）都先走退出路径再上抛。
 
-**运行中**：`ResourceSampler` 每 5 s 从 `/v1/status` 取整机显存与内存的峰值（系统总量），预期传输/解析失败静默计入 `errors` 与 `last_error`；后台采样线程捕获未预期异常并按实例限频记一次 `ERROR`（不随 5 s 轮询刷屏）。
+**运行中**：`ResourceSampler` 每 5 s 从 `/v1/status` 取整机显存与内存的峰值（系统总量），HTTP 响应截断、JSON 形状错误等预期失败静默计入 `errors` 与 `last_error`；后台采样线程捕获未预期异常并按实例限频记一次 `ERROR`（不随 5 s 轮询刷屏）。
 
-**退出（停止一个 session）**：只停自己启动的 launch。`ResourceSampler.finish()` 停线程、补做最终采样并取快照（有未记过 `ERROR` 的预期失败记一条汇总 `WARNING`，最终采样未预期异常只记一条 `ERROR`）；再执行 `strata launch --stop`，轮询 `--status` 为空与显存回到 14000 MiB（各 180 s）。`--stop`／`--status` 失败均保留 stderr 截尾到 `strata-final.json`（`stop`／`status_error`）；写盘或核实失败只记 ERROR 不抛出。强杀残留的后台 launch 须手动 `strata launch --stop`。
+**退出（停止一个 session）**：只停自己启动的 launch。`ResourceSampler.finish()` 停线程、补做最终采样并取快照（有未记过 `ERROR` 的预期失败记一条汇总 `WARNING`，最终采样未预期异常只记一条 `ERROR`）；再执行 `strata launch --stop`，轮询 `--status` 为空与显存回到 14000 MiB（各 180 s）。`--stop`／`--status` 失败均保留 stderr 截尾到 `strata-final.json`（`stop`／`status_error`）；补采样、服务日志统计、写盘或核实失败只记 ERROR。资源报告失败仍尝试停止服务，退出停止路径时用 `None` 回调清理 PID。强杀残留的后台 launch 须手动 `strata launch --stop`。
 
 **证据**：`<work root>/strata-sessions/<UTC戳>-<pid>/session-NN/`，names 与翻译共用：
 
@@ -61,7 +61,7 @@ covers:
 
 - INFO：等完显存与内存、执行 `strata launch` 之前 `[strata] launching (free VRAM X MiB, available RAM Y GiB)`（取不到内存读数写 `unknown`）；ready；停止开始时 `[strata] stopping`；停止核实通过。
 - WARNING：等显存超过 30 s 的提示、内存不足、读 `/proc/meminfo` 失败或缺少 `MemAvailable`（按路径与错误类型限频一次）；退出时未记过 `ERROR` 的预期采样失败汇总（含 `last_error`）；每次启动失败（`InfraFailure`）`[strata] start failed n/3: <首行>`。
-- ERROR：`Session` 置 `unavailable` 时一次 `[strata] unavailable for the rest of this batch: <首行>`（被拒绝或启动额度用尽）；后台或最终采样首次未预期异常（按实例限频一次）；写 `resources.json` 或 `strata-final.json` 遇 `OSError`；停止未核实（写盘成功时行尾 `see <strata-final.json 路径>`，写盘失败时不指向不存在的文件）。首行截到 200 字符。
+- ERROR：`Session` 置 `unavailable` 时一次 `[strata] unavailable for the rest of this batch: <首行>`（被拒绝或启动额度用尽）；后台或最终采样首次未预期异常（按实例限频一次）；收集或写入 `resources.json` 失败、写 `strata-final.json` 遇 `OSError`；停止未核实（写盘成功时行尾 `see <strata-final.json 路径>`，写盘失败时不指向不存在的文件）。首行截到 200 字符。
 - 启动失败（`strata launch` 退出码非 0）与就绪超时的异常消息带本次新写的服务日志的绝对路径（找不到唯一一份时给日志目录）。
 
 **本机客户端 `LlamaClient(url, timeout=180, trace_dir=None)`**：
@@ -70,7 +70,7 @@ covers:
 - `request(endpoint, data, *, trace_label=None)` 返回 JSON 对象；非 JSON 或不是对象时抛 `ValueError`，HTTP 与传输异常原样上抛。
 - `chat_completion(body)` 即 `POST /v1/chat/completions`，trace 标签 `chat`。
 - 给了 `trace_dir` 时每个请求写一个交换目录（`request.json`、`response.raw`、`transport.json`）：无标签的目录名为 5 位序号，有标签的为 `<label>-NN`，同一客户端共用一个序号计数。
-- `classify_failure(text)`：失败文本含 CUDA／Vulkan／`std::bad_alloc` 等 OOM 记号（不区分大小写）为 `oom`，否则 `server_error`；`response_body(client)`：读客户端最近一次交换的 `response.raw`（没有则空串）。names 与翻译的 HTTP 失败经 `response_body` 取正文再交 `classify_failure`，翻译的响应 `error` 直接交 `classify_failure`；它是分类的唯一出处。
+- `classify_failure(text)`：失败文本含 CUDA／Vulkan／`std::bad_alloc` 等 OOM 记号（不区分大小写）为 `oom`，否则 `server_error`；`response_body(client)`：读客户端最近一次交换的 `response.raw`（没有则空串）。names 和翻译共用 OOM 判定。翻译在 `server_error` 中进一步识别上下文溢出。
 
 ## 实现设计
 

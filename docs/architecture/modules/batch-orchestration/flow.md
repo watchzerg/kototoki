@@ -21,7 +21,7 @@ covers:
 
 **流程**（阶段 × 整批）：
 
-1. 取工作根 `<work_dir>/<input_dir 末段名>-<sha12>/lock`（`procs.ProcessLock`，锁信息含 `input_dir`；`artifacts.work_root`）后立即进入 `_run_logging` 上下文，再写 `input.json` 并跑批；任何启动初始化、运行主体或锁释放未捕获异常均先记入运行日志再原样抛出，两把锁在 `finally` 释放（若 `_run_logging` 自身打开失败，外层仍释放工作根锁）。此后的 ffmpeg、worker 与 Strata CLI 子进程都经 `procs.contained` 启动，编排器以任何方式退出都随之结束；Strata 服务本身由 `strata launch` 在后台启动，不受此约束，靠 `Session` 退出时的 `--stop` 收尾。
+1. 取工作根 `<work_dir>/<input_dir 末段名>-<sha12>/lock`（`procs.ProcessLock`，锁信息含 `input_dir`；`artifacts.work_root`）后进入 `_run_logging`，再写 `input.json` 并跑批。运行异常和收尾失败记入日志，已有运行异常时保留原异常。若日志打开失败，外层仍释放工作根锁。此后的 ffmpeg、worker 与 Strata CLI 都经 `procs.contained` 启动，随编排器退出。后台 Strata 服务由 `Session` 退出时的 `--stop` 收尾。
 2. 扫描：递归列出扩展名（大小写不敏感，`[input] extensions`）匹配的文件，按相对路径排序；两次采样（间隔 `stable_check_s`）大小不变才处理，区分大小变化与 `stat()` `OSError`（后者记 `WARNING` 含异常类型与消息），两者均计入 `Summary.unstable` 并在本次跳过。
    - 源文件旁已有 `<主名>.ja-zh.srt`（`final_srt_path`，只看文件名，不论来源）的文件记入 `Summary.existing` 并跳过，不登记工作目录、不 probe、不进任何阶段，也不动残留的 `failure.json`。
    - 否则登记 `<work root>/<id>`；`register_work_dir` 抛异常（`index.json` 损坏、短 id 碰撞）只记该文件 `scan` 失败，没有工作目录因而不写 `failure.json`，整批继续。
@@ -32,7 +32,7 @@ covers:
    - 每个成功的文件先把 `Probe.warnings` 与 `Extract.warnings`（跳过 extract 时取 `probe.json` 记下的）逐条记为 WARNING，再记补偿告警（`compensation_warnings`：`net_padding_s` 绝对值或 swr 报告的丢弃样本折算超过 `COMPENSATION_WARN_S = 0.1` s 时各一行，跳过 extract 时同样由 `probe.json` 算出），最后记 `done`。
    - Ctrl+C（任何 `BaseException`）时 `shutdown(cancel_futures=True)`：排队中的文件不再提取；正在跑的 ffmpeg 在前台进程组里同样收到 Ctrl+C 而退出，等它们结束后沿 `finally` 释放两把锁。
 4. 计划：CPU 阶段之后对每个文件调用一次 `plan.next_stage`，从 vad 起（采用内嵌字幕的文件从 names 起）逐阶段核对产物身份，得到第一个需要运行的阶段（`vad`／`asr`／`align`／`cues`／`names`／`translate`）或终态 `publish`（无语音）；没有 `done` 状态——是否已发布由扫描按源文件旁的字幕判定。
-5. vad → asr → align：计划落在本阶段的文件组成一批，交给一个 worker 子进程；没有文件需要 GPU 时不取 GPU 锁。worker 结束后对每个文件 `plan.advance`：产物缺失或身份不符即记该阶段失败（`ArtifactMissing`），否则推进到下一个需要运行的阶段。
+5. vad → asr → align：计划落在本阶段的文件组成一批，交给一个 worker 子进程；没有文件需要 GPU 时不取 GPU 锁。asr 之前按文件检查 VAD 语音统计，读取或校验失败时隔离该文件。worker 结束后对每个文件 `plan.advance`：产物缺失或身份不符即记该阶段失败（`ArtifactMissing`），否则推进到下一个需要运行的阶段。
 6. ja-cues（进程内，`build_ja_cues`）：`cues.build_cues(align, [cues] 规则)`，写 `ja.srt` 后写 `ja-cues.json`（payload 另记 `ja.srt` 的 SHA256 `ja_srt_sha256`，供阶段计划核对 `ja.srt` 的新鲜度），随后 `plan.advance`；三件套日志行见[日文 cue](../japanese-cues.md#当前行为规格)。
 7. 共享 Strata session：进入 names 之前建一个 `strata.Session(config, on_server_pid=写 GPU 锁)`，包住 names 与 translate 两个阶段；正常结束、出错或被中断都 `strata launch --stop` 并核实显存释放，之后才放 GPU 锁。Strata 在第一次真正请求模型时才启动，两阶段之间不停；两阶段都不需要模型时整批不启动。启动失败的额度与不可用后的处理见 [Strata session](../strata-session.md#当前行为规格)。
 8. names（进程内，恒在链上，`names_batch`）：

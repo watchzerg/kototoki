@@ -42,6 +42,11 @@ class FormatTests(unittest.TestCase):
 
 
 class ParseStrictnessTests(unittest.TestCase):
+    def test_ignores_trailing_blank_lines_and_keeps_nonblank_line_spacing(self):
+        text = TWO_CUES.rstrip("\n") + "  \n \t\n\t"
+        document = parse_srt(text.replace("\n", "\r\n"))
+        self.assertEqual([cue.text for cue in document.cues], ["こんにちは", "さようなら  "])
+
     def test_rejects_malformed_input(self):
         good = "00:00:01,000 --> 00:00:02,000"
         for name, text in {

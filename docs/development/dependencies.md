@@ -42,7 +42,7 @@ gated = true                         # 可选：须用有权限账户的 HF_TOKE
 | --- | --- | --- |
 | `mise run install` | 只做 `uv sync --locked` | 联网、改环境，先问（见 [AGENTS.md](../../AGENTS.md#重任务与环境)） |
 | `mise run fetch-models` | 只下载模型 | 几十 GB，不并入 install；先问（同上） |
-| `mise run verify-assets` | 离线核对已下载的模型与清单一致 | 用 `artifacts.verify_model` 的 size+mtime 缓存，快 |
+| `mise run verify-assets` | 离线核对已下载的模型与清单一致 | 用 `artifacts.verify_model` 的 size+mtime 缓存。缓存损坏时重新计算 SHA256，读写失败单独报错。下载命令也按此规则核对现有文件 |
 | `mise run upgrade` | 按下文[升级](#升级)规则把 Python 依赖升到最新稳定版，再跑 core、full 测试与 `verify-assets` | 联网、改环境，先问（同上）；`mise run upgrade-check` 只报告 |
 | `mise run build-<name>` | 需要编译时再按依赖单独建 | **不放进 `mise run install`**，也不建通用的 `compile` |
 
@@ -50,9 +50,10 @@ gated = true                         # 可选：须用有权限账户的 HF_TOKE
 
 ## 升级
 
-`mise run upgrade`（`scripts/upgrade.py`）按选版规则把 Python 依赖升到最新稳定版，`mise run upgrade-check` 只报告。规则与 2026-10-19 那次手动升级相同：
+`mise run upgrade`（`scripts/upgrade.py`）按选版规则把 Python 依赖升到最新稳定版。用 `mise run upgrade-check` 或 `mise run upgrade --check` 可在临时项目中解析候选版本，结果只输出到终端，不修改仓库文件、不写报告文件，也不执行升级后的测试与资产核对。
 
-- **Python**：CUDA 12 锚点 torch、torchaudio、torchcodec、ctranslate2 保持原钉版，升级须人工决定；其余 `==` 钉住的直接依赖先去钉、由 uv 解析出最新稳定版后重新钉版；传递依赖一起升，但跳过主版本升级（首个数字段变化，0.x 看次版本，日历版本号除外），被跳过的列在报告里。上游约束（如 sympy 对 mpmath、torch 对 setuptools 的上限）由 uv 自然遵守。之后 `uv sync --locked`；任何一步失败都还原 `pyproject.toml` 与 `uv.lock`。
+- **Python**：CUDA 12 锚点 torch、torchaudio、torchcodec、ctranslate2 保持原钉版，升级须人工决定。其余 `==` 钉住的直接依赖只在 `[project].dependencies` 中去钉，由 uv 解析出最新稳定版后重新钉版。传递依赖一起升，但跳过主版本升级（首个数字段变化，0.x 看次版本，日历版本号除外），被跳过的列在报告里。上游约束（如 sympy 对 mpmath、torch 对 setuptools 的上限）由 uv 自然遵守。
+- 重新钉版后执行 `uv sync --locked`。依赖升级脚本失败时分别尝试恢复 `pyproject.toml` 与 `uv.lock`，报告保留原始错误及恢复失败的细节。
 - ffmpeg 是系统包，随 apt 升级，不归 `mise run upgrade`。
 - 脚本不写文档：结束时提示同步[技术选型](technology-stack.md#已选依赖)与本页当前实现，并按报告的 `pending` 申请 smoke。
 
@@ -74,7 +75,7 @@ gated = true                         # 可选：须用有权限账户的 HF_TOKE
   - 产品用到的四个模型目录（默认引擎 `cross` 四个都用）：`pyannote-segmentation-3.0`（门控）、`faster-whisper-large-v3`、`qwen3-asr-1.7b-hf`、`mms-1b-all`。
   - `hy-mt2-30b-a3b-apex-i-compact` 的条目已于 2026-11-08 删除（产品翻译不再用它，[ADR-0029](../adr/0029-translate-per-cue-resolution.md)）；研究侧 H0 仍用 `.local/models/translation/` 下已有的文件，路径由各 demo 自己管理，不在清单里。
 - llama.cpp 工具与 `qwen3.8-27b-ud-iq3_s` 模型条目已于 2026-11-18 删除（[ADR-0033](../adr/0033-ffmpeg-branch-lock.md)）。
-- `scripts/assets.py`：`fetch-models`、`verify` 两个子命令；下载先写 `.partial` 并边下边算 SHA256，一致才改名，跨主机或换协议重定向时剥离 `Authorization`；一项失败不阻断其余各项，退出码 1。recipe 与命令表见[开发工作流](workflow.md#命令与门禁)。
+- `scripts/assets.py`：`fetch-models`、`verify` 两个子命令。仅文件缺失、尺寸或 SHA256 不符时下载。下载先写 `.partial` 并边下边算 SHA256，一致才改名。跨主机或换协议重定向时剥离 `Authorization`。模型读取或缓存读写失败时停止当前模型的核对和下载，继续其他模型，退出码 1。recipe 与命令表见[开发工作流](workflow.md#命令与门禁)。
 - 测试（core）：`tests/core/test_assets_manifest.py` 钉住 `kototoki/plan.py` 的模型文件 SHA256 表 == 清单。`scripts/assets.py` 的下载、SHA 不符清理、门控令牌与离线核对自 2026-11-22 测试精简后没有测试。
 - **外部前置：Strata**（产品翻译，[ADR-0029](../adr/0029-translate-per-cue-resolution.md)、[ADR-0021](../adr/0021-q3-strata-names-baseline.md)）：Strata 0.2 版本线（本机 0.2.13.1／build 0.1.59.1）用其安装器装好，`strata` 在 PATH 上（`~/.local/bin/strata`），状态与日志在 `~/.local/state/strata/`，翻译模型 `qwen3.8-flash-next-iq3_s` 在 Strata 自己的数据目录；两者都**不在 `assets.toml` 里**，`install`／`fetch-models`／`verify-assets` 不管它们，由用户安装与维护。
 

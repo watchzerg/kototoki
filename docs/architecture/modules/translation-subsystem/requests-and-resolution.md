@@ -25,12 +25,12 @@ covers:
 
 | 种类 | 来源 | 处理 |
 | --- | --- | --- |
-| `oom`、`server`、`server_error`、`server_start` | HTTP 正文为 OOM 文本／其他 HTTP 错误、连接失败或超时、响应带 `error`、Strata 起不来（`InfraFailure`） | 停掉 Strata，同一次调用内启动新 session 重做 |
-| `context`、`limit`、`parse`、`unresolved` | 超出 context、`finish_reason == "length"`、空回复、结构校验失败、一条都没收下 | 该次尝试失败；两次都失败即节点终态（下节），不重启 |
+| `oom`、`server`、`server_error`、`server_start` | HTTP 正文为 OOM 文本／其他 HTTP 错误、连接失败或超时、HTTP 200 响应带其他 `error`、Strata 起不来（`InfraFailure`） | 停掉 Strata，同一次调用内启动新 session 重做 |
+| `context`、`limit`、`parse`、`unresolved` | HTTP 错误正文或 HTTP 200 的 `error` 报超出 context、`finish_reason == "length"`、空回复、结构校验失败、一条都没收下 | 该次尝试失败；两次都失败即节点终态（下节），不重启 |
 | `StrataRefused` | 见 [Strata 服务与共享 session](../strata-session.md#当前行为规格) | 不重试 |
 | 其他异常 | 非 JSON 响应、写盘失败等 | 记 `stop_reason = session_error: …` 并记 WARNING（带相对路径与已知时的批次 ID），停掉 Strata，原样上抛 |
 
-- 基础设施失败同一次调用内最多重启 2 次（`generate.MAX_RESTARTS`），仍失败抛 `TranslateError`。`oom`、`server` 与 `context` 不做第二次尝试。
+- 基础设施失败同一次调用内最多重启 2 次（`generate.MAX_RESTARTS`），仍失败抛 `TranslateError`。`oom`、`server` 与 `context` 不做第二次尝试。两种错误载体都优先识别 `oom`。
 - 启动失败的额度归 `Session`（整批累计 3 次即不可用）；本子系统只在每轮开始时读 `session.unavailable`：非空即抛 `TranslateError`，消息带其原因。
 - `StrataRefused`：停掉 Strata，抛 `TranslateError`；共享 session 已被 `Session` 置为不可用，本批其余需要模型的影片在 names 与翻译都直接失败。
 

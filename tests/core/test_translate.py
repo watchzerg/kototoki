@@ -50,7 +50,7 @@ class FakeClient:
     """按待译 JSON 回译文（OpenAI chat completions 形状）。`plan` 按本客户端的请求序号注入故障；
     待译 ID 含 `harness.poison` 中任一条时返回非法 JSON（结构失败，用于拆分测试）；`harness.empty`／`harness.drop`
     里的 ID 在剩余次数内回空串／不回（按条未解决，用于追问测试）；待译条数超过 `harness.max_targets` 时按服务报
-    超出 context 回 HTTP 400。"""
+    超出 context 回 HTTP 400 或 HTTP 200 的 error 字段。"""
 
     def __init__(self, server: FakeServer, plan: dict[int, Any]):
         self.server, self.plan = server, plan
@@ -89,6 +89,8 @@ class FakeClient:
         target, _ = json.JSONDecoder().raw_decode(user.split("【待译 JSON】\n", 1)[1])
         limit = self.server.harness.max_targets
         if limit is not None and len(target["translations"]) > limit:
+            if self.server.harness.context_in_error_field:
+                return {"error": {"message": "the request exceeds the available context size"}}
             raise closed_http_error(400, "the request exceeds the available context size")
         if self.server.harness.poison & set(target["translations"]):
             return reply("{not json")
@@ -115,6 +117,7 @@ class Harness(StrataHarness):
         self.empty: dict[str, int] = {}        # cue id → 还要回空串的次数
         self.drop: dict[str, int] = {}         # cue id → 还要漏掉的次数
         self.max_targets: int | None = None
+        self.context_in_error_field = False
         self.warm_cache = False                # True：服务的首个请求也报 cache_n 5（前缀缓存未清空）
         self.trace_dirs: list[Path] = []       # 依次给每个新客户端的 trace 目录
         self.table: dict[str, Any] = EMPTY_TABLE
@@ -317,6 +320,16 @@ class TranslateDocumentTests(unittest.TestCase):
         nodes = [n for row in self.batch_lines(doc) for n in (row["resolution"]["nodes"] if "resolution" in row else [row])]
         kinds = [a.get("error_kind") for node in nodes for a in node["request"]["attempts"]]
         self.assertIn("context", kinds)
+
+    def test_http_200_context_overflow_splits_without_restarting(self) -> None:
+        doc = document(4)
+        self.h.max_targets = 2
+        self.h.context_in_error_field = True
+        self.h.translate(doc)
+        nodes = [n for row in self.batch_lines(doc) for n in row["resolution"]["nodes"]]
+        rejected = [n["request"]["attempts"] for n in nodes if n["request"].get("error_kind") == "context"]
+        self.assertEqual([len(attempts) for attempts in rejected], [1])
+        self.assertEqual(self.h.events, ["start:1", "stop:1"])
 
     def test_infra_failure_gives_up_after_two_restarts(self) -> None:
         doc = document(12)

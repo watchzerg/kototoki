@@ -103,7 +103,10 @@ def parse_srt(text: str, *, source_sha256: str | None = None, encoding: str = "u
     digest = source_sha256 or hashlib.sha256(text.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("source_sha256 must be a lowercase SHA256 hex digest")
-    content = _normalize_newlines(text.removeprefix("﻿")).strip("\n")
+    lines = _normalize_newlines(text.removeprefix("﻿")).lstrip("\n").split("\n")
+    while lines and not lines[-1].strip(" \t"):
+        lines.pop()
+    content = "\n".join(lines)
     if not content.strip():
         return SourceDocument(digest, (), encoding)
     blocks = re.split(r"\n[ \t]*\n(?:[ \t]*\n)*", content)

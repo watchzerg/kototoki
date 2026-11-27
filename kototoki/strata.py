@@ -45,6 +45,7 @@
 
 from __future__ import annotations
 
+from http.client import HTTPException
 import json
 import logging
 import os
@@ -54,7 +55,6 @@ import subprocess
 import threading
 import time
 from typing import Any, Callable
-from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from kototoki import artifacts
@@ -225,6 +225,12 @@ def drafting_from_log(text: str) -> tuple[str | None, str | None]:
     return ("dflash2" if "dflash2" in lower else "mtp" if "mtp" in lower else "off" if "off" in lower else None), lines[-1]
 
 
+def _json_object(value: Any, source: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{source} must be a JSON object")
+    return value
+
+
 def probe(launch: dict[str, Any], *, cli: Callable[..., str], get: Callable[[str], dict],
           log_text: str) -> dict[str, Any]:
     """按 ADR-0021「Q3 服务与运行顺序」核对已 ready 的 launch，返回观察到的值（不含 API key）；不符抛 `StrataRefused`。
@@ -238,18 +244,23 @@ def probe(launch: dict[str, Any], *, cli: Callable[..., str], get: Callable[[str
         raise StrataRefused(f"Strata must be on the {STRATA_SERIES} line: {version!r}")
     if launch.get("port") != PORT or launch.get("host") != HOST:
         raise StrataRefused(f"Strata launch must serve {HOST}:{PORT}, got {launch.get('host')!r}:{launch.get('port')!r}")
-    config = json.loads(Path(launch["config"]).read_text(encoding="utf-8-sig")) if launch.get("config") else {}
+    config = (_json_object(json.loads(Path(launch["config"]).read_text(encoding="utf-8-sig")), "Strata run config")
+              if launch.get("config") else {})
     args = [str(a) for a in config.get("args") or []]
     drafting, drafting_line = drafting_from_log(log_text)
     if config.get("model_name") != MODEL or _arg(args, "--max-context") != str(want) or drafting != "dflash2":
         raise StrataRefused(f"Strata run config differs from ADR-0017: model {config.get('model_name')!r}, "
                             f"--max-context {_arg(args, '--max-context')!r}, drafting {drafting!r}")
     base = f"http://{HOST}:{PORT}"
-    models = [m.get("id") for m in get(base + "/v1/models").get("data", [])]
+    entries = _json_object(get(base + "/v1/models"), "/v1/models").get("data", [])
+    if not isinstance(entries, list):
+        raise ValueError("/v1/models data must be a JSON array")
+    models = [_json_object(entry, "/v1/models entry").get("id") for entry in entries]
     if MODEL not in models:
         raise StrataRefused(f"/v1/models does not serve {MODEL}: {models!r}")
-    status = get(base + "/v1/status")
-    if (status.get("context") or {}).get("native") != want:
+    status = _json_object(get(base + "/v1/status"), "/v1/status")
+    context = _json_object({} if status.get("context") is None else status["context"], "/v1/status context")
+    if context.get("native") != want:
         raise StrataRefused(f"/v1/status native context differs from {want}: {status.get('context')!r}")
     return {"version": version, "launch": {k: launch.get(k) for k in ("name", "profile", "state", "port", "host", "pid")},
             "config": {"model_name": config.get("model_name"), "exe": config.get("exe"), "args": args,
@@ -379,15 +390,17 @@ class ResourceSampler:
 
     def sample(self) -> None:
         try:
-            machine = self.get(self.url + "/v1/status").get("machine") or {}
-        except (URLError, ConnectionError, TimeoutError, ValueError, OSError) as exc:
+            status = _json_object(self.get(self.url + "/v1/status"), "/v1/status")
+            machine = _json_object(status.get("machine") or {}, "/v1/status machine")
+            gpu = _json_object(machine.get("gpu") or {}, "/v1/status machine.gpu")
+            ram = _json_object(machine.get("ram") or {}, "/v1/status machine.ram")
+        except (OSError, HTTPException, ValueError) as exc:
             with self._lock:
                 self._record_error_locked(exc, expected=True)
             return
         with self._lock:
             self.peak["samples"] += 1
-            for key, value in (("gpu_used_mib", (machine.get("gpu") or {}).get("used_mib")),
-                               ("ram_used_gib", (machine.get("ram") or {}).get("used_gib"))):
+            for key, value in (("gpu_used_mib", gpu.get("used_mib")), ("ram_used_gib", ram.get("used_gib"))):
                 if isinstance(value, (int, float)) and (self.peak[key] is None or value > self.peak[key]):
                     self.peak[key] = value
 
@@ -500,7 +513,10 @@ class StrataServer:
             launch = self._wait_ready(sizes)
             self.log_path = self.log_dir / f"launch-{launch.get('name')}.server.log"
             self.log_offset = sizes.get(self.log_path.name, 0)
-            observed = probe(launch, cli=self.cli, get=self.get, log_text=read_from(self.log_path, self.log_offset))
+            try:
+                observed = probe(launch, cli=self.cli, get=self.get, log_text=read_from(self.log_path, self.log_offset))
+            except (OSError, subprocess.SubprocessError, HTTPException, ValueError) as error:
+                raise InfraFailure(f"Strata readiness probe failed: {_format_cli_error(error)}") from error
             engine_log = self.engine_log_dir / f"{launch.get('name')}.engine.log"
             observed["expert_arena"] = expert_arena(read_from(engine_log, engine_sizes.get(engine_log.name, 0)))
             self.identity.update(strata=observed, cold_load_seconds=self.clock() - started)
@@ -546,22 +562,33 @@ class StrataServer:
             self.sleep(POLL_S)
 
     def __exit__(self, *exc: Any) -> None:
-        if self.sampler is not None:
-            peak = self.sampler.finish()
-            resources_path = self.runtime_dir / "resources.json"
-            try:
-                atomic_write_json(resources_path, dict(
-                    peak,
-                    log_events=None if self.log_path is None else log_events(self.log_path, self.log_offset),
-                    server_log=None if self.log_path is None else str(self.log_path),
-                    finished_at_utc=utc_now(),
-                ))
-            except OSError as error:
-                log.error("[strata] failed to write %s: %s", resources_path, format_error(error))
-            self.sampler = None
-        if not self.launched:
+        try:
+            self._write_resources()
+        finally:
+            if self.launched:
+                self.launched = False
+                try:
+                    self._stop_service()
+                finally:
+                    self.on_pid(None)
+
+    def _write_resources(self) -> None:
+        sampler, self.sampler = self.sampler, None
+        if sampler is None:
             return
-        self.launched = False
+        resources_path = self.runtime_dir / "resources.json"
+        try:
+            peak = sampler.finish()
+            atomic_write_json(resources_path, dict(
+                peak,
+                log_events=None if self.log_path is None else log_events(self.log_path, self.log_offset),
+                server_log=None if self.log_path is None else str(self.log_path),
+                finished_at_utc=utc_now(),
+            ))
+        except Exception as error:
+            log.error("[strata] failed to record resources in %s: %s", resources_path, format_error(error))
+
+    def _stop_service(self) -> None:
         log.info("[strata] stopping")
         final: dict[str, Any] = {"stop": None, "status_empty": None, "free_vram_mib": None, "released": False}
         try:
@@ -601,7 +628,6 @@ class StrataServer:
             log.error("[strata] Strata stop not confirmed (stop %s, status empty %s%s, free %s MiB); "
                       "check `strata launch --status` and nvidia-smi%s",
                       final["stop"], final["status_empty"], status_note, final["free_vram_mib"], see_note)
-        self.on_pid(None)
 
 
 class Session:

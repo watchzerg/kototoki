@@ -11,7 +11,8 @@ covers:
 
 - **框架**：标准库 `logging`，不用 `structlog`：读者只有人和 `grep`，一个 root handler 就能把第三方告警收进同一文件。
 - **挂接**：`job.run` 取到工作根锁后立即进入 `_run_logging` 上下文（使 `input.json` 登记、运行主体、结尾汇总以及 GPU 锁与工作根锁释放都在日志兜底之内），给 root logger 挂两个 INFO 级 `StreamHandler`：`<work root>/run-<UTC戳>.log`（UTF-8、`\n` 行尾）与控制台（默认 `sys.stdout`），共用一个 `kototoki.logs.RunFormatter`；`kototoki` logger 临时设为 INFO，并开 `logging.captureWarnings(True)`（`warnings.warn` 以 `[py]` 前缀进日志），root 级别不动。
-  退出（含异常）时恢复级别与 `captureWarnings` 状态、摘下并关闭 handler；若 `_run_logging` 自身打开失败，外层 `finally` 仍确保释放工作根锁。
+  退出时恢复级别与 `captureWarnings` 状态、摘下并关闭 handler。若 `_run_logging` 自身打开失败，外层异常处理仍尝试释放工作根锁，并保留原异常。
+  收尾依次尝试写汇总、释放 GPU 锁和释放工作根锁，每步异常都记日志。运行主体已抛出异常时，调用方收到原异常。运行主体成功但收尾失败时，调用方收到第一个收尾异常。
 - **发事件的一方**：其他产品模块只经 `logging.getLogger(__name__)` 发事件，不配置 handler、不开文件：
   - `kototoki.job`；`kototoki.translate.*`；`kototoki.artifacts`（既有产物读取失败记 WARNING，覆盖既有产物记 INFO）；`kototoki.srt`（覆盖既有字幕记 INFO）；
   - `kototoki.strata`（Strata 启停、等显存与内存、接入检查、停止核实，前缀 `[strata]`）；
@@ -48,7 +49,7 @@ covers:
 - **运行的首尾**（`job.run`）：
   - 进入日志上下文后第一行是 INFO `[run] start: config=<配置文件> input=<输入目录> engine=<engine> ffmpeg=<版本>`（`media.probe_ffmpeg_version` 取不到时为 `unavailable`，紧随其后记 WARNING 给出可执行路径与具体失败原因；不记模型 SHA 与 commit）。
   - 锁：工作根锁在日志挂接之前取得，破了残留锁时进入日志上下文后补记（若破锁删旧锁后创建新锁失败，由锁层记 WARNING 并在 `LockError` 中保留旧锁摘要）；GPU 锁取得时记 INFO `[lock] GPU acquired: <路径>`。任一把锁破除了残留锁（`KOTOTOKI_BREAK_STALE_LOCK=1`）时记 WARNING `[lock] replaced stale <work directory lock|GPU lock> (pid <n>[, worker_stage <s>][, server_pid <n>][, <error>])`，旧锁没有整数 pid 时写 `(no owner pid)`；证据另在新锁文件的 `replaced_stale_lock` 里，锁释放即删。
-  - 任何逃出流程（含初始化、`record_input` 与收尾锁释放）的异常（Ctrl+C、收到 SIGTERM／SIGHUP、`GpuLocked`、Strata 启停异常、未预期的 `OSError` 等 `BaseException`）在日志上下文内记 ERROR `[run] ABORTED: <异常类型>`，`KeyboardInterrupt` 与信号终止（`TerminatedBySignal`，消息带信号编号）不带 traceback（traceback 只指向被打断的那行，无排障价值），其余带；随后原样抛出。信号处理只在 `job.run` 内安装（取工作根锁之前），退出时复原，所以取锁之后、进日志上下文之前收到信号也不留锁。
+  - 运行日志上下文内的初始化、运行主体与收尾异常均记 ERROR `[run] ABORTED: <异常类型>`。`KeyboardInterrupt` 与信号终止（`TerminatedBySignal`，消息带信号编号）省略 traceback，其余异常附 traceback。信号处理在 `job.run` 获取工作根锁前安装，退出时复原。取锁成功后，即使在进入日志上下文前收到信号，仍会尝试释放工作根锁。
   - `[summary]` 的两类行（总计行与逐个 `failed at <stage>` 行）在任何退出路径都写，中断时写已知的计数。
 - **编排的计划与复用行**：extract 复用已有派生 WAV（`probe.json` 当前、跳过提取）时 done 行追加 ` (reused)`；计划之后一行 INFO `[plan] N file(s) resume at: vad 3, names 2, translate 7, publish 1`，按阶段链顺序只列非零项（`publish` 是无语音直接发布），没有文件时为 `none`。既有产物无法读取或解析时 `is_current` 记 WARNING，覆盖既有产物、字幕、解码日志或派生 WAV 时记 INFO（含对象与原因），产物缺失或仅因身份字段不符重算时不单记差异明细。
 - **编排的翻译结果行**：每文件 `[translate] done <相对路径>[ (resumed)]: N cue(s), U untranslated, T.Ts`；`(resumed)` 表示全部批次早已完成、本次只读回译文未用模型；未翻译数大于 0 时为 WARNING。翻译子系统自己的行见[翻译子系统](../translation-subsystem.md)。

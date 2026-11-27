@@ -10,7 +10,7 @@ covers:
 
 **无语音**：`vad.json` 的 `chunks` 为空列表时跳过 asr／align／ja-cues／names／翻译，直接发布零条目 `ja-zh.srt`。
 
-**近乎无声**（batch-run-fixes 04）：asr 前 `speech_gate` 查 `vad.json` 的 `accounting.speech_samples`，不足参照时长 1%（`MIN_SPEECH_RATIO`）记 `vad` 失败。
+**近乎无声**（batch-run-fixes 04）：asr 前 `speech_gate` 读取 `vad.json` 的 `accounting.speech_samples`。样本数必须是非负整数。产物无法读取、字段不合法，或语音时长不足参照时长 1%（`MIN_SPEECH_RATIO`）时，将当前文件记为 `vad` 失败，同批其他文件继续。
 
 **锁**（原语见[运行日志与进程原语](../run-logging-and-processes/process-primitives.md#进程原语)）：
 

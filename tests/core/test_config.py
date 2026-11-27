@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from kototoki import config
 
@@ -37,6 +38,24 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(cfg.paths.work_dir, self.root / "w")
         self.assertEqual(cfg.paths.models_root, self.root / "models")
         self.assertEqual(cfg.paths.ffmpeg, self.root / "bin" / "ffmpeg")
+
+    def test_commands_found_on_relative_path_become_absolute(self) -> None:
+        with mock.patch("kototoki.config.shutil.which", side_effect=lambda name, path: f"{path}/{name}"):
+            cfg = config.load(self.write(MINIMAL), environ={"PATH": "bin"})
+        self.assertEqual(cfg.paths.ffmpeg, Path("bin/ffmpeg").resolve())
+        self.assertEqual(cfg.paths.ffprobe, Path("bin/ffprobe").resolve())
+
+    def test_rejects_invalid_timing_and_cue_bounds_when_loading(self) -> None:
+        for section, key, literal in (
+            ("run", "stable_check_s", "-1"), ("run", "stable_check_s", "nan"),
+            ("run", "stable_check_s", "true"), ("cues", "max_chars", "true"),
+            ("cues", "max_chars", "0"), ("cues", "max_duration_s", "0"),
+            ("cues", "max_duration_s", "inf"), ("cues", "min_duration_s", "nan"),
+            ("cues", "max_gap_s", "-1"), ("cues", "lead_out_s", "false"),
+        ):
+            with self.subTest(section=section, key=key, literal=literal), \
+                    self.assertRaisesRegex(config.ConfigError, rf"\[{section}\] {key}"):
+                config.load(self.write(f"{MINIMAL}[{section}]\n{key} = {literal}\n"))
 
     def test_unknown_keys_and_sections_are_errors(self) -> None:
         for text, needle in ((MINIMAL + "bogus = 1\n", "bogus"),

@@ -21,7 +21,7 @@ covers:
 **入口**：`build_cues(align, rules) -> (payload, srt_text)`（`kototoki/cues.py`），纯函数，不读写文件、不打印。
 
 - `align`：已解析的 `align.json` 内容（现有 `result.json` 结构）。用到 `text`、`offset_s`、`units`（每个字符恰好一个 unit，`char_start/char_end` 连续，`status` 为 `ok`／`text_only`）、`original_segments`（ASR 窗口文字与本地边界，与 `chunks` 一一对应）、`chunks[].segments`（VAD 子段，本地秒；整窗回退与间隔断句都用它）。不满足"一字符一 unit"或窗口文字拼不出全文时报 `ValueError`。
-- `rules`：键集合恰为 `max_chars`、`max_duration_s`、`min_duration_s`、`max_gap_s`、`sentence_endings`、`soft_breaks`、`lead_out_s` 的映射（与配置文件 `[cues]` 表同形，默认值见[配置参考](config-and-media/reference.md)），多键少键报错。
+- `rules` 与配置文件的 `[cues]` 表同形。构建时由 `config.validate_cue_rules` 校验键集合和数值范围，有误时抛 `ConfigError`（`ValueError` 的子类）。键表及默认值见[配置参考](config-and-media/reference.md)。
 
 **坐标**：`units[].start/end`、窗口边界（外推夹取用）与 VAD 子段（回退用）都是 WAV 本地秒，本模块给三者各加一次 `offset_s`。这是时间轴上唯一加 offset 的地方（对齐不再给 units 加）；cue 时间即最终 SRT 时间。
 
@@ -64,7 +64,7 @@ covers:
 
 ## 接口与依赖
 
-只依赖标准库、`kototoki.srt`（整数毫秒渲染入口 `format_srt_ms`、`milliseconds`）与 `kototoki.recipes`（`CUES["fallback_max_char_s"]`）；属基础层之上的纯函数模块，编排器直接调用（[模块边界](../module-boundaries.md#依赖方向)）。cue 规则的取值与默认由配置模块提供；整窗回退的每字符时长上限是会改变输出的值，只在 `recipes.CUES` 里（进 cue 配方 hash），本模块直接读，没有自己的常量。
+依赖标准库、`kototoki.srt` 的整数毫秒渲染函数、`kototoki.recipes.CUES["fallback_max_char_s"]` 和 `kototoki.config.validate_cue_rules`。编排器直接调用这个纯函数模块。整窗回退的每字符时长上限只在 `recipes.CUES` 中定义，并计入 cue 配方 hash。见[模块边界](../module-boundaries.md#依赖方向)。
 
 ## 代码与验证入口
 

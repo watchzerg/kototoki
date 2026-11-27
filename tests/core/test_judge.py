@@ -105,6 +105,17 @@ class JudgeWindowTests(unittest.TestCase):
         self.assertEqual(result.intervals[0]["d"], 50.0)
         self.assertFalse(result.intervals[0]["switched"])
 
+    def test_cross_cluster_composition_after_merge_keeps_w0_and_scores(self):
+        # ㍻ 的部分替换需要规范化形式。该形式移除空格和标点后，韩文 jamo 会跨簇组合。
+        raw_w, raw_x = "㍻ ㄱ ㅏ", "平静ㄱ、ㅏ"
+        result = J.judge_file([raw_w], [raw_x], set(), set(), lambda _: FakeScorer(),
+                              margin=MARGIN, max_batch=16)
+        self.assertEqual(result.texts, [raw_w])
+        self.assertEqual(result.summary["score_error"], 0)
+        self.assertEqual(result.summary["guards"], {"normalize_failed": 1})
+        self.assertEqual(result.summary["scored"], 1)
+        self.assertEqual(result.summary["switched"], 0)
+
 
 
 class CleanX0Tests(unittest.TestCase):

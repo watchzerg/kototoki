@@ -85,6 +85,14 @@ class CueTestCase(unittest.TestCase):
         self.assertEqual([(c.start_ms, c.end_ms, c.text) for c in parsed.cues], spans(payload))
 
 
+class RuleTests(unittest.TestCase):
+    def test_build_rejects_invalid_numeric_rules(self):
+        for key, invalid in (("max_chars", True), ("max_duration_s", float("inf")),
+                             ("min_duration_s", float("nan")), ("lead_out_s", -0.1)):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                build_cues(make_align([]), rules(**{key: invalid}))
+
+
 class BackfillTests(CueTestCase):
     def test_interpolation_between_timed_chars(self):
         align = make_align([window(0, 10, [("あ", 1.0, 1.2)] + untimed("いうえ") + [("お", 1.8, 2.0)])])

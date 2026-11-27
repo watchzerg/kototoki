@@ -126,6 +126,11 @@ class ProgressEventTests(unittest.TestCase):
     def test_other_events_are_forwarded_without_counts(self) -> None:
         self.assertEqual(p.progress_event({"event": "tick", "id": "a", "n": 1}), ("tick", {}))
 
+    def test_ignores_invalid_event_names(self):
+        for event in ({}, {"event": None}, {"event": 0}, {"event": []}, {"event": ""}, {"event": " "}):
+            with self.subTest(event=event):
+                self.assertIsNone(p.progress_event(event))
+
 
 class FailedWindowTests(unittest.TestCase):
     def asr(self) -> dict:

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -21,7 +20,11 @@ import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-GPU_LOCK = REPO / ".local/gpu.lock"
+sys.path.insert(0, str(REPO))
+
+from kototoki.config import GPU_LOCK
+from kototoki.procs import LockError, ProcessLock
+
 SMOKES = ("ct2_after_torch", "translate_product", "names_product")
 
 
@@ -31,16 +34,6 @@ def child_env() -> dict[str, str]:
     env.update(PYTHONUTF8="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYANNOTE_METRICS_ENABLED="0",
                HF_HOME=str(cache / "hf"), TORCH_HOME=str(cache / "torch"))
     return env
-
-
-def acquire_lock() -> None:
-    GPU_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with GPU_LOCK.open("x", encoding="utf-8") as stream:
-            json.dump({"pid": os.getpid(), "job": "scripts/smoke/run_all.py",
-                       "created_at_utc": datetime.now(timezone.utc).isoformat()}, stream)
-    except FileExistsError:
-        raise SystemExit(f"{GPU_LOCK} exists; verify the owning process with `ps -p <pid>` before removing it") from None
 
 
 def utc_now() -> str:
@@ -88,22 +81,29 @@ def main() -> int:
     if unknown := sorted(set(names) - set(SMOKES)):
         parser.error(f"unknown smoke: {', '.join(unknown)}")
     out = REPO / ".local/smoke" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out.mkdir(parents=True)
-    acquire_lock()
+    lock = ProcessLock(GPU_LOCK, "GPU lock", {"job": "scripts/smoke/run_all.py"})
     results: dict[str, tuple[int, float]] = {}
+    acquired = False
     try:
+        try:
+            lock.acquire()
+        except LockError as exc:
+            raise SystemExit(f"{exc}. Verify the owning process with `ps -p <pid>` before removing the lock.") from None
+        acquired = True
+        out.mkdir(parents=True)
         env = child_env()
         for index, name in enumerate(names, 1):
             results[name] = run_one(index, len(names), name, out, env)
     finally:
-        GPU_LOCK.unlink(missing_ok=True)  # run_one 已回收子进程，之后才删锁
-        for name in names:
-            if name in results:
-                code, seconds = results[name]
-                print(f"{name}: {'PASS' if code == 0 else f'FAIL (exit {code})'} in {seconds:.1f}s")
-            else:
-                print(f"{name}: not completed")
-        print(f"results: {out}", flush=True)
+        lock.release()  # run_one 已回收子进程，之后才释放锁
+        if acquired:
+            for name in names:
+                if name in results:
+                    code, seconds = results[name]
+                    print(f"{name}: {'PASS' if code == 0 else f'FAIL (exit {code})'} in {seconds:.1f}s")
+                else:
+                    print(f"{name}: not completed")
+            print(f"results: {out}", flush=True)
     return 0 if all(code == 0 for code, _ in results.values()) else 1
 
 

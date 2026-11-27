@@ -61,7 +61,6 @@ FATAL_KINDS = ("oom", "server")
 # 基础设施失败：停掉当前服务、开新 session 重做，不形成终态。
 INFRA_KINDS = ("oom", "server", "server_error")
 CONTEXT_ERROR = re.compile(r"exceed[s]? the available context|context size|n_ctx|context length", re.IGNORECASE)
-
 log = logging.getLogger(__name__)
 
 # 共享 session → (session 名 → 首个 completion 的 cache 记录)。一次 Strata 启动即一个 `session.label`，记录随之重新开始；
@@ -127,6 +126,11 @@ def plan(work_dir: Path, document: SourceDocument, name_table: dict[str, Any], c
 
 # --- 单次请求（研究侧 strata.run_step） ----------------------------------------------------------
 
+def _completion_failure_kind(text: str) -> str:
+    kind = classify_failure(text)
+    return "context" if kind == "server_error" and CONTEXT_ERROR.search(text) else kind
+
+
 def whitespace_ratio(text: Any) -> float | None:
     if not isinstance(text, str) or not text:
         return None
@@ -155,9 +159,7 @@ def run_step(client: Any, messages: list[dict[str, str]], seed: int, ids: list[s
                 response = client.chat_completion(body)
             except HTTPError as exc:
                 text = response_body(client) + str(exc)
-                kind = classify_failure(text)
-                if kind == "server_error" and CONTEXT_ERROR.search(text):  # 先判 oom，再判 context
-                    kind = "context"
+                kind = _completion_failure_kind(text)
                 # 消息只带状态码、分类与正文长度；正文在 transport 交换目录里。
                 raise StepFailed(f"HTTP {exc.code} ({kind}): response body {len(text)} char(s)", kind) from exc
             except (URLError, ConnectionError, TimeoutError) as exc:
@@ -185,7 +187,7 @@ def run_step(client: Any, messages: list[dict[str, str]], seed: int, ids: list[s
                 attempt["cache_reset_check"] = dict(cache_state)
             if response.get("error") is not None:
                 text = json.dumps(response["error"], ensure_ascii=False)
-                kind = classify_failure(text)
+                kind = _completion_failure_kind(text)
                 raise StepFailed(f"server error ({kind}): {type(response['error']).__name__} of {len(text)} char(s)",
                                  kind)
             if attempt["stopped_limit"]:

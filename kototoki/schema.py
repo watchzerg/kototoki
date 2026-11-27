@@ -32,7 +32,7 @@ def validate_transcript(document: dict[str, Any]) -> None:
         raise ValueError("Source end precedes source start")
     for unit in document.get("units", []):
         a, b = unit.get("char_start"), unit.get("char_end")
-        if (not isinstance(a, int) or not isinstance(b, int)
+        if (type(a) is not int or type(b) is not int
                 or not 0 <= a < b <= len(document["text"])):
             raise ValueError("Unit character ranges must address complete original text")
         if unit.get("granularity") not in {"word", "character", "segment"}:

@@ -5,7 +5,7 @@ full 测试会占用端口、桌面焦点等主机资源，不同 worktree 甚�
 `gate-full` 与 `test-full` 都经本脚本串行：锁文件默认在 ~/.cache/gate-full.lock，可用环境变量
 GATE_LOCK_FILE 覆盖。使用 flock，锁只由本进程持有：命令作为子进程运行且不继承锁的文件描述符，
 命令退出后本进程随即退出并释放锁，命令留下的后台进程不会继续占锁；锁文件记录的 pid 即本进程。
-收到 SIGINT/SIGTERM 时转发给命令并等待其退出（终端 Ctrl-C 已同时送达命令时不重复转发）。
+启动命令前收到 SIGINT/SIGTERM 时取消启动。启动后收到信号则转发并等待命令退出（终端 Ctrl-C 已同时送达命令时不重复转发）。
 
 用法：with_lock.py [--timeout 秒] 命令 [参数...]
 首次等锁与持有者变化时打印持有者；非锁争用的系统错误立即报错退出（退出码 1）；
@@ -84,19 +84,16 @@ def acquire(fd: int, lock_path: Path, timeout: float | None) -> bool:
 def run(command: list[str], fd: int) -> int:
     """登记持有者后以子进程运行命令并转发 SIGINT/SIGTERM。
 
-    返回命令退出码，被信号终止时为 128 + 信号编号。先装信号处理再登记，
-    外部看到持有者信息后发来的信号一定会转发给命令。
+    返回命令退出码。启动命令前取消或命令被信号终止时，返回 128 + 信号编号。
     """
     child: subprocess.Popen[bytes] | None = None
     pending: list[int] = []
 
     def forward(signum: int, _frame: object) -> None:
-        if signum == signal.SIGINT and terminal_delivers_sigint():
-            return
         if child is None:
             pending.append(signum)
         else:
-            child.send_signal(signum)
+            signal_child(child, signum)
 
     signal.signal(signal.SIGINT, forward)
     signal.signal(signal.SIGTERM, forward)
@@ -105,15 +102,26 @@ def run(command: list[str], fd: int) -> int:
     os.ftruncate(fd, 0)
     os.lseek(fd, 0, os.SEEK_SET)
     os.write(fd, info.encode())
+    if pending:
+        return 128 + pending[0]
     try:
         child = subprocess.Popen(command, close_fds=True)
     except OSError as exc:
         print(f"错误：无法执行 {command[0]}：{exc}", file=sys.stderr)
         return 1
     for signum in pending:
-        child.send_signal(signum)
+        signal_child(child, signum)
     code = child.wait()
     return 128 - code if code < 0 else code
+
+
+def signal_child(child: subprocess.Popen[bytes], signum: int) -> None:
+    if signum == signal.SIGINT and terminal_delivers_sigint():
+        return
+    try:
+        child.send_signal(signum)
+    except ProcessLookupError:  # 发送前子进程已退出
+        pass
 
 
 def terminal_delivers_sigint() -> bool:

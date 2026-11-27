@@ -1,4 +1,4 @@
-"""`scripts/with_lock.py::acquire` 主机锁等待入口测试。"""
+"""`scripts/with_lock.py::acquire` 主机锁等待与信号处理测试。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import errno
 import importlib.util
 import io
 import itertools
+import signal
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,6 +76,41 @@ class WithLockAcquireTests(unittest.TestCase):
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("pid=101", lines[0])
         self.assertIn("pid=202", lines[1])
+
+
+class WithLockRunTests(unittest.TestCase):
+    def test_signal_before_launch_cancels_command(self) -> None:
+        handlers = {}
+
+        def write(_fd: int, _info: bytes) -> int:
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return 0
+
+        with (
+            tempfile.TemporaryFile() as stream,
+            mock.patch.object(with_lock.signal, "signal", side_effect=handlers.__setitem__),
+            mock.patch.object(with_lock.os, "write", side_effect=write),
+            mock.patch.object(with_lock.subprocess, "Popen") as popen,
+        ):
+            self.assertEqual(with_lock.run(["fake"], stream.fileno()), 128 + signal.SIGTERM)
+            popen.assert_not_called()
+
+    def test_signal_during_launch_tolerates_already_exited_child(self) -> None:
+        handlers = {}
+        child = mock.Mock(wait=mock.Mock(return_value=3))
+        child.send_signal.side_effect = ProcessLookupError
+
+        def popen(_command: list[str], *, close_fds: bool):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return child
+
+        with (
+            tempfile.TemporaryFile() as stream,
+            mock.patch.object(with_lock.signal, "signal", side_effect=handlers.__setitem__),
+            mock.patch.object(with_lock.subprocess, "Popen", side_effect=popen),
+        ):
+            self.assertEqual(with_lock.run(["fake"], stream.fileno()), 3)
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
 
 
 if __name__ == "__main__":

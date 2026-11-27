@@ -40,7 +40,7 @@ Inspect the real task in `mise.toml` or `mise-tasks/` before invoking anything. 
 | `fetch-models` | `scripts/assets.py fetch-models`：按清单从 HF 固定 revision 下载缺失或不符的模型文件，门控模型取 `HF_TOKEN`（可配在 `mise.local.toml`）；几十 GB、联网，先问（见 AGENTS.md） |
 | `verify-assets` | `scripts/assets.py verify`：离线核对模型（大小、SHA256 经 size+mtime 缓存 `.local/cache/assets-verify.json`） |
 | `upgrade` | `mise-tasks/upgrade`：运行 `scripts/upgrade.py` 后依次执行 `test`、`test-full`、`verify-assets`；按[选版规则](dependencies.md#升级)升级 Python 依赖，报告写 `.local/upgrade/<UTC>/report.json`。联网、改环境，先问（见 AGENTS.md）；不跑 smoke |
-| `upgrade-check` | `scripts/upgrade.py --check`：只报告可升级项与被跳过的传递依赖主版本升级，不改文件；联网查询 PyPI |
+| `upgrade-check` | `scripts/upgrade.py --check`：在临时项目中解析候选版本，在终端列出可升级项与被跳过的传递依赖主版本升级。联网查询 PyPI |
 | `fmt`、`lint`、`typecheck` | 聚合 `uv:fmt`、`uv:lint`、`uv:typecheck`：项目尚未选定工具，按契约非零退出并说明原因；不在任何 gate 内 |
 | `check` | `compileall -q kototoki scripts tests`：Python 编译检查，暂代静态检查进 `gate-core` |
 | `test` | 聚合 `uv:test`（`unittest discover -s tests/core -t . -v`）：全部 core 测试；定向传参用 `mise run uv:test -k 名称片段` |
@@ -54,7 +54,7 @@ Inspect the real task in `mise.toml` or `mise-tasks/` before invoking anything. 
 
 `smoke` 的细节：
 
-- 各项是 `scripts/smoke/<名称>.py`，列在 `scripts/smoke/run_all.py` 的 `SMOKES`，省略名称时按其顺序全跑；每项在独立子进程中以 `--out <dir>` 运行，子进程设离线变量；运行期间持有 `.local/gpu.lock`，结果写 `.local/smoke/<UTC 时间>/`；每项打印开始行与结束行（PASS／FAIL、耗时、`.log` 路径），中途异常或 Ctrl+C 时先回收子进程再删锁，汇总照常打印。
+- 各项是 `scripts/smoke/<名称>.py`，列在 `scripts/smoke/run_all.py` 的 `SMOKES`，省略名称时按其顺序全跑；每项在独立子进程中以 `--out <dir>` 运行，子进程设离线变量。先取得与产品共用的 [GPU 锁](../architecture/modules/run-logging-and-processes/process-primitives.md#进程原语)，再创建结果目录 `.local/smoke/<UTC 时间>/`。每项打印开始和结束行，含 PASS 或 FAIL、耗时和日志路径。中途异常或 Ctrl+C 时先回收子进程，再核对所有权并释放锁，随后打印汇总。
 - 共三项。`ct2_after_torch`：合成音频上用产品的特征与解码函数跑一次 faster-whisper，核对 CT2 复用的 CUDA 库全部来自 `site-packages/nvidia/`。VAD、ASR、对齐的其余真实路径由小批量 `mise run subtitles` 覆盖；对照研究期冻结窗口的门禁（`stt_frozen_window` 等五项）随 ADR-0034「不比对 Windows 结果」于 2026-11-20 删除。
 - Q2 首用 smoke `translate_product`：产品 `kototoki.translate` 的 plan → Session → `translate_document`，经 Strata 自动启停与外部前置的 Strata（当时 0.2.12／build 0.1.58，Windows），产品配方 `q3-translate-v1`；只记计数、哈希与耗时，见[翻译子系统](../architecture/modules/translation-subsystem.md)；运行前须没有别的 Strata launch 在服务。
 - 产品专名 smoke `names_product`：产品 `kototoki.names` 的 `names_identity` → 共享 `strata.Session` → `build_document` → `write_artifact`，在产品自动启停的 Strata 上按 Q3 规则建表（配方 `q3-names-v3`，ADR-0028「建表配方」），输入为脚本内置的 12 条合成日语短句；通过条件含专家区锁进内存、`build.status == ok`、至少一条 person、全程无 llama-server、`--stop` 后显存释放；只记计数、哈希、耗时与资源峰值，见[专名一致性](../architecture/modules/name-consistency.md)。

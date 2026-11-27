@@ -54,7 +54,7 @@ from kototoki.plan import GPU_STAGES, JA_SRT, ModelSha, Plan, PlanError
 from kototoki.procs import LockError, ProcessLock, contained
 from kototoki.translate import TranslatePlan
 from kototoki.workers import gpu
-from kototoki.workers.protocol import FileJob, Jobs, classify_launch, progress_event, write_jobs
+from kototoki.workers.protocol import FileJob, Jobs, classify_launch, event_name, progress_event, write_jobs
 
 EXIT_OK = 0
 EXIT_FAILED = 1           # 有文件在某阶段失败；其余文件照常发布
@@ -524,7 +524,7 @@ def _launch(ctx: _Context, stage: str, batch: list[VideoFile]) -> tuple[int, lis
 
 
 def _forward_stdout(stderr: BinaryIO | None, raw: bytes) -> None:
-    """将 worker stdout 的非空非 JSON 行加 `[stdout] ` 前缀转发到 stderr 日志，避免静默丢失与误计告警。"""
+    """将 worker stdout 上非进度事件的非空行加 `[stdout] ` 前缀转发到 stderr 日志。"""
     if stderr is not None and raw.strip():
         stderr.write(b"[stdout] " + raw + (b"" if raw.endswith(b"\n") else b"\n"))
         stderr.flush()
@@ -539,7 +539,8 @@ def _read_events(ctx: _Context, stage: str, stdout: Iterable[bytes],
         except ValueError:
             _forward_stdout(stderr, raw)
             continue
-        if not isinstance(event, dict):
+        if (not isinstance(event, dict) or event_name(event) is None
+                or isinstance(event.get("id"), (dict, list))):
             _forward_stdout(stderr, raw)
             continue
         events.append(event)
@@ -598,8 +599,15 @@ def speech_gate(ctx: _Context, batch: list[VideoFile]) -> None:
     """计划停在 asr 的文件：`vad.json` 的语音时长不足参照时长的 `MIN_SPEECH_RATIO` 时记 vad 阶段失败。"""
     for video in batch:
         assert video.probe is not None
-        accounting = artifacts.read_json(video.work_dir / artifacts.VAD)["accounting"]
-        speech_s = accounting["speech_samples"] / recipes.SAMPLE_RATE
+        try:
+            accounting = artifacts.read_json(video.work_dir / artifacts.VAD)["accounting"]
+            speech_samples = accounting["speech_samples"]
+            if type(speech_samples) is not int or speech_samples < 0:
+                raise ValueError("VAD speech_samples must be a nonnegative integer")
+            speech_s = speech_samples / recipes.SAMPLE_RATE
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+            ctx.fail(video, "vad", error)
+            continue
         reference_s = video.probe.duration_s
         if speech_s < reference_s * MIN_SPEECH_RATIO:
             ctx.fail(video, "vad", TooLittleSpeech(
@@ -807,21 +815,24 @@ def _log_aborted(error: BaseException) -> None:
                  exc_info=None if isinstance(error, (KeyboardInterrupt, TerminatedBySignal)) else error)
 
 
-def _cleanup_step(action: Callable[..., Any], *args: Any) -> None:
+def _cleanup_step(action: Callable[..., Any], *args: Any) -> BaseException | None:
     try:
         action(*args)
     except BaseException as error:
         _log_aborted(error)
-        raise
+        return error
+    return None
 
 
-def _cleanup_run(summary: Summary, gpu_lock: ProcessLock | None, work_lock: ProcessLock) -> None:
-    """运行日志上下文内写汇总并依次释放 GPU 锁与工作根锁；任何一步抛错都先记 ERROR，仍继续清理剩余锁再抛出。"""
-    with contextlib.ExitStack() as stack:
-        stack.callback(_cleanup_step, work_lock.release)
-        if gpu_lock is not None:
-            stack.callback(_cleanup_step, gpu_lock.release)
-        _cleanup_step(_log_summary, summary)
+def _cleanup_run(summary: Summary, gpu_lock: ProcessLock | None, work_lock: ProcessLock, *,
+                 run_failed: bool) -> None:
+    """写汇总并依次释放 GPU 锁和工作根锁，记录每个收尾错误。"""
+    summary_error = _cleanup_step(_log_summary, summary)
+    gpu_error = _cleanup_step(gpu_lock.release) if gpu_lock is not None else None
+    work_error = _cleanup_step(work_lock.release)
+    first_error = summary_error or gpu_error or work_error
+    if not run_failed and first_error is not None:
+        raise first_error
 
 
 _TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
@@ -867,6 +878,8 @@ def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[s
     try:
         work_lock.acquire(break_stale=config.break_stale_lock)
     except BaseException as error:
+        if work_lock.held:
+            _cleanup_step(work_lock.release)
         signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATION_SIGNALS)
         if isinstance(error, LockError):
             raise WorkLocked(str(error)) from error
@@ -878,6 +891,7 @@ def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[s
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         with _run_logging(root / f"run-{stamp}.log", console):
             gpu_lock: ProcessLock | None = None
+            run_failed = False
             stale_logged = False
             try:
                 artifacts.record_input(root, input_dir)
@@ -893,6 +907,7 @@ def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[s
                     stale_logged = True
                 _run(ctx)
             except BaseException as error:  # Ctrl+C、GpuLocked、Strata 启停异常、初始化异常等：日志收尾后原样抛出
+                run_failed = True
                 if work_lock.stale is not None and not stale_logged:
                     logger.warning(_stale_line(work_lock))
                 _log_aborted(error)
@@ -902,10 +917,11 @@ def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[s
                 # 且先忽略再置 work_released，之后的信号不会打断两把锁的释放登记。
                 _ignore_termination_signals()
                 work_released = True
-                _cleanup_run(summary, gpu_lock, work_lock)
-    finally:
+                _cleanup_run(summary, gpu_lock, work_lock, run_failed=run_failed)
+    except BaseException:
         if not work_released:
-            work_lock.release()
+            _cleanup_step(work_lock.release)
+        raise
     return summary
 
 

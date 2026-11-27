@@ -8,6 +8,7 @@
 
 - core：`tests/core/` 下的产品 `unittest` 测试，`mise run test`（定向用 `mise run uv:test -k …`）以 `discover -s tests/core -t .` 收录（`tests/__init__.py`、`tests/core/__init__.py` 须保留）；覆盖 `kototoki/` 全部模块，清单见各模块页"代码与验证入口"（[模块地图](../architecture/INDEX.md#模块地图)）。进程内或本解释器子进程：GPU 阶段由 `tests/fake_worker.py` 顶替、翻译用伪客户端、导入边界用 `sys.executable -c` 核对；不调外部二进制、不碰网络与 socket、不读真实视频、不加载模型。
 - full：`tests/full/` 下的离线集成测试，`mise run test-full`（定向用 `mise run uv:test-full -k …`）以 `discover -s tests/full -t .` 收录；用系统 ffmpeg 合成秒级样本：`test_media_ffmpeg`（媒体提取）、`test_job_ffmpeg`（真实媒体＋fake worker＋假翻译 session）与 `test_procs_children`（子进程随父进程退出）。不加载模型、不占 GPU，不需 `.local/gpu.lock`；经 `scripts/with_lock.py` 持主机锁（默认 `~/.cache/gate-full.lock`，`flock`）串行，多 worktree 并行不互扰。
+  - 主机锁取得后，启动前收到 SIGINT 或 SIGTERM 会取消命令，启动后收到信号则等待命令退出再释放锁。
 - 没有产品与研究实现的实时对照层：研究直接调用产品实现；core 里需要钉住的取值以字面量钉，注释写来源（ADR 或归档 tag 路径）；`tests/core/test_boundaries.py` 以 AST 扫描要求 `kototoki/` 不导入 `research`，`tests/core` 自身不导入 `research`（[ADR-0031](../adr/0031-research-layout-and-lightweight-records.md)、[ADR-0025](../adr/0025-product-package-boundaries.md)）。`gate-full` = `gate-core` + `test-full`。
 - `fake_worker.py` 留在 `tests/` 根，供两层共用。`mise run check` 编译 `kototoki`、`scripts` 与 `tests`。
 - 真实模型验证（不是测试）：入口是 `mise run smoke`（`scripts/smoke/`），运行规则见[开发工作流](workflow.md#命令与门禁)。

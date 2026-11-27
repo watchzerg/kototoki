@@ -17,7 +17,8 @@
 产品包 `kototoki/`：
 
 - 工作目录布局、产物文件名、身份与 `is_current`、原子写、`failure.json`、`published.json`、worker 协议（含读侧 `protocol.classify_launch`）、SRT 毫秒取整、三个 cross 审计产物的文件名与位置（不是阶段产物，不参与 `is_current`）归[产物契约](modules/artifact-contract.md)。
-- 配置与路径解析、媒体配方、`recipe_hash`（翻译与建表配方除外）归[配置与媒体](modules/config-and-media.md)；`SAMPLE_RATE`、`MAX_WINDOW_SAMPLES` 只在 `kototoki/recipes.py` 定义。
+- 模型文件 SHA256 核对与验证缓存读写归[产物契约](modules/artifact-contract/layout-and-identity.md#行为规格)。
+- 配置校验与路径解析、媒体配方、`recipe_hash`（翻译与建表配方除外）归[配置与媒体](modules/config-and-media.md)。`config.load` 和 `cues.build_cues` 共用 `config.validate_cue_rules`。`SAMPLE_RATE`、`MAX_WINDOW_SAMPLES` 只在 `kototoki/recipes.py` 定义。
 - 时间轴零点只在 `media` 定义（`offset_s` 恒为 0）；内嵌字幕的判定、抽取与清洗也归该页，`embedded` 不知道工作目录与产物。是否采用、回退到 STT、写 `ja.srt` 与 `ja-embedded.json`、跳过判定归编排，`ja-embedded.json` 的身份归阶段计划。
 - 日文 cue 是时间轴上唯一加 offset 的地方，归[日文 cue](modules/japanese-cues.md)。
 - STT 推理、`cross` 引擎与 `kototoki/schema.py` 的校验归 [STT worker](modules/stt-workers.md)。`judge` 不导入推理模块，打分由调用方传入的 `WhisperAsr.score` 做；`guard` 只处理字符串，改写、trace 与把置空窗口记失败归 worker 壳，x0 不用守卫。
@@ -67,8 +68,7 @@
 
 ## 并发与生命周期
 
-- `.local/gpu.lock` 是所有 GPU 作业共用的互斥文件，全部以 `O_EXCL` 创建，不抢占、不杀进程。
-  - 产品的实现是 `kototoki/procs.py` 的 `ProcessLock`（记录 `pid_created` 并处理过期锁）；`scripts/smoke/` 另有写入方，统一它们不在当前范围。
+- 产品和 `scripts/smoke/` 共用 `.local/gpu.lock`，通过 [`ProcessLock`](modules/run-logging-and-processes/process-primitives.md#进程原语) 核对持有者及原子更新锁记录。锁冲突结束本次运行。
 - 产品 STT 阶段之间串行。例外：`cross` 引擎的 asr worker 让 Whisper（CT2）与 Qwen（torch）同进程共驻到退出，运行时不按显存回退；translate、align 不与之共驻（[ADR-0003](../adr/0003-new-pyannote-baselines.md)）。
 - 产品只有一个服务进程 Strata，由共享 `strata.Session` 管理：
   - 整批一个，首次真正需要模型时才启动（names 或 translate），两阶段之间不停；没有影片需要模型时不启动。

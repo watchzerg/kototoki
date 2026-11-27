@@ -230,16 +230,27 @@ def derived_identity(*, upstream: Mapping[str, str], recipe_hash: str, models: M
     }
 
 
+class ModelVerificationCacheError(OSError):
+    """验证缓存的读取或写入失败。"""
+
+
 def verify_model(path: Path, expected: str, cache_path: Path, *,
                  hasher: Callable[[Path], str] = sha256_file) -> dict[str, Any]:
     """加载前核对模型文件完整 SHA256；size+mtime 未变时复用缓存记录，不重算（取自 v3 `verify_model`）。"""
     path = Path(path)
     stat = path.stat()
     key = {"path": str(path.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
-    cache = read_json(cache_path) if Path(cache_path).is_file() else {}
+    try:
+        cache = read_json(cache_path)
+    except (FileNotFoundError, ValueError):
+        cache = {}
+    except OSError as error:
+        raise ModelVerificationCacheError(f"Cannot read model verification cache {cache_path}: {error}") from error
+    if not isinstance(cache, dict):
+        cache = {}
     entry = cache.get(key["path"])
-    if entry and entry.get("size") == key["size"] and entry.get("mtime_ns") == key["mtime_ns"] \
-            and entry.get("sha256") == expected:
+    if (isinstance(entry, dict) and entry.get("size") == key["size"] and entry.get("mtime_ns") == key["mtime_ns"]
+            and entry.get("sha256") == expected and isinstance(entry.get("verified_at_utc"), str)):
         return {**key, "sha256": expected, "method": "cached-size-mtime", "verified_at_utc": entry["verified_at_utc"]}
     started = time.perf_counter()
     digest = hasher(path)
@@ -247,7 +258,10 @@ def verify_model(path: Path, expected: str, cache_path: Path, *,
         raise ValueError(f"Model SHA256 mismatch for {path.name}: {digest} != {expected}")
     record = {**key, "sha256": digest, "verified_at_utc": utc_now(), "seconds": time.perf_counter() - started}
     cache[key["path"]] = record
-    atomic_write_json(cache_path, cache)
+    try:
+        atomic_write_json(cache_path, cache)
+    except OSError as error:
+        raise ModelVerificationCacheError(f"Cannot write model verification cache {cache_path}: {error}") from error
     return {**record, "method": "computed"}
 
 

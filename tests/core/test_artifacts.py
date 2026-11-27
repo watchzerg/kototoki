@@ -144,6 +144,17 @@ class ModelVerificationTests(TempCase):
         self.assertEqual(self.calls, 1)
         self.assertEqual(second["sha256"], self.expected)
 
+    def test_invalid_cache_is_rebuilt_and_then_reused(self) -> None:
+        self.cache.parent.mkdir(parents=True)
+        for invalid in (b"{", b"\xff", b"[]", json.dumps({str(self.model.resolve()): "invalid"}).encode()):
+            with self.subTest(invalid=invalid):
+                self.cache.write_bytes(invalid)
+                before = self.calls
+                first = a.verify_model(self.model, self.expected, self.cache, hasher=self.hasher)
+                second = a.verify_model(self.model, self.expected, self.cache, hasher=self.hasher)
+                self.assertEqual((first["method"], second["method"]), ("computed", "cached-size-mtime"))
+                self.assertEqual(self.calls, before + 1)
+
 
 class AtomicWriteTests(TempCase):
     def test_failed_write_leaves_target_and_no_temp_file(self) -> None:

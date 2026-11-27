@@ -70,7 +70,7 @@ class _TokenCounter:
                                     trace_label="count")["input_tokens"]
             if type(n) is not int:
                 raise ValueError(f"input_tokens is {type(n).__name__}")
-        except (HTTPError, URLError, KeyError, ValueError, TypeError) as exc:
+        except (URLError, ConnectionError, TimeoutError, KeyError, ValueError, TypeError) as exc:
             self.ok, self.error = False, format_error(exc, 300)
             log.warning("[names] %s: count_tokens unavailable (%s): no prompt budget precheck; see %s",
                         self.label, format_error(exc), self.trace_label)  # build 块的 `prompt_check` 仍记 300 字符

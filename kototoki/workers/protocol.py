@@ -190,14 +190,20 @@ def classify_launch(ids: Sequence[str], exit_code: int, events: Sequence[Mapping
                          startup_failed=None, remaining=tuple(ids[culprit_at + 1:]), error_types=error_types)
 
 
+def event_name(event: Mapping[str, Any]) -> str | None:
+    """识别 worker JSON 对象的事件名。"""
+    name = event.get("event")
+    return name if isinstance(name, str) and name.strip() else None
+
+
 def progress_event(event: Mapping[str, Any]) -> tuple[str, dict[str, int | float]] | None:
     """这个事件要不要转发成进度日志行：返回 `(事件名, 附带计数)`，不转发返回 None。
 
     `started` 只标加载完成，`failed`／`fatal`／`startup_failed` 由编排按 `classify_launch` 的结果记失败，都不转发。
     只有 `done` 附带计数：事件里除 `event`、`id` 之外的数值字段（不含 bool），字段名与顺序照事件原样。
     """
-    name = event.get("event")
-    if name in ("started", "failed", "fatal", "startup_failed"):
+    name = event_name(event)
+    if name is None or name in ("started", "failed", "fatal", "startup_failed"):
         return None
     counts = {key: value for key, value in event.items() if key not in ("event", "id")
               and isinstance(value, (int, float)) and not isinstance(value, bool)} if name == "done" else {}

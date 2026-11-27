@@ -12,7 +12,7 @@ covers:
 
 - `--jobs <path>` 指向 `{"stage", "recipe_hash", "config", "files": [{"id", "work_dir", "inputs": {name: path}}]}`，键集合严格、id 唯一（`parse_jobs`／`read_jobs`／`write_jobs`）。
 - `run_worker` 读 jobs、调用一次 `start(jobs)` 加载模型，成功后向 stdout 打 `started` 事件，再由 `run_jobs` 逐文件处理；结果由 worker 写进各自工作目录。
-- stdout 打 UTF-8 JSON 进度行：`started`（模型加载完成、处理首个文件前）与 `done`／`failed`／`fatal`／`startup_failed`，只含事件、id、异常类型、计数与 `startup_failed` 的 `message`，不含窗口文字。
+- stdout 打 UTF-8 JSON 进度行：`started`（模型加载完成、处理首个文件前）与 `done`／`failed`／`fatal`／`startup_failed`，只含事件、id、异常类型、计数与 `startup_failed` 的 `message`，不含窗口文字。读侧用 `event_name` 验证事件名为含非空白字符的字符串。
 - 退出码：0 全部完成；1 有文件失败（该文件写 `failure.json`，继续下一文件）；2 启动失败（`startup_failed`，不重启）或 `FatalWorkerError`（`fatal`：CUDA 粘性错误等，当前文件写 `failure.json` 后立即退出，编排器从下一文件重启）；未发出 `started` 与任何文件事件前的异常退出同样视为启动失败、不重启。
 
 **失败窗口**（w0／x0／cross 共用）：

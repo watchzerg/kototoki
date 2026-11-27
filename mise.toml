@@ -70,7 +70,7 @@ run = [{ task = "test-full" }]
 # --- Project-specific tasks ---
 
 [tasks.upgrade-check]
-description = "只报告可升级的 Python 依赖项，不改文件（联网查询 PyPI）"
+description = "在临时项目中检查可升级的 Python 依赖项（联网查询 PyPI）"
 run = "uv run --no-project --no-python-downloads --offline python scripts/upgrade.py --check"
 
 [tasks.fetch-models]

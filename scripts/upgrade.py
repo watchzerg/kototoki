@@ -7,9 +7,10 @@
 - CUDA 12 锚点（`ANCHORS`）保持原钉版；其余直接依赖取 uv 解析出的最新稳定版并重新钉版；
   传递依赖一起升，但跳过主版本升级（日历版本号除外），跳过项列入报告。
 - ffmpeg 是系统包，由 apt 升级，不归本脚本（ADR-0034）。
-- `--check` 只报告可升级项，不改任何文件。
+- `--check` 在临时项目中解析依赖，只在终端报告可升级项。
 
-只用标准库与仓库内同样只依赖标准库的模块。报告写 `.local/upgrade/<UTC>/report.json`；文档同步与 smoke 不在本脚本内，结束时列出待办。
+只用标准库与仓库内同样只依赖标准库的模块。实际升级模式将报告写到
+`.local/upgrade/<UTC>/report.json`。成功升级后列出文档同步与 smoke 待办。
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 import traceback
 from typing import Any
@@ -29,7 +31,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from kototoki.artifacts import utc_now  # noqa: E402
+from kototoki.artifacts import atomic_write_text, utc_now  # noqa: E402
 
 PYPROJECT = REPO / "pyproject.toml"
 LOCK = REPO / "uv.lock"
@@ -39,7 +41,7 @@ ANCHORS = frozenset({"torch", "torchaudio", "torchcodec", "ctranslate2"})
 
 
 class UpgradeError(RuntimeError):
-    """一个组件无法升级；消息说明原因，文件已还原。"""
+    """无法完成依赖升级。"""
 
 
 # --- 通用 -------------------------------------------------------------------------------------
@@ -62,8 +64,8 @@ def is_major_bump(old: str, new: str) -> bool:
     return a[0] != b[0]
 
 
-def run_uv(*args: str) -> str:
-    result = subprocess.run([shutil.which("uv") or "uv", *args], cwd=REPO, capture_output=True, text=True,
+def run_uv(*args: str, cwd: Path = REPO) -> str:
+    result = subprocess.run([shutil.which("uv") or "uv", *args], cwd=cwd, capture_output=True, text=True,
                             encoding="utf-8", errors="replace")
     if result.returncode != 0:
         output = "\n".join(part for part in (result.stderr.strip(), result.stdout.strip()) if part) or "(no output)"
@@ -80,6 +82,43 @@ def pinned_dependencies(pyproject_text: str) -> dict[str, tuple[str, str]]:
             if name not in ANCHORS:
                 pins[name] = (spec, match.group(2))
     return pins
+
+
+def replace_dependencies(pyproject_text: str, replacements: Mapping[str, str]) -> str:
+    """只编辑 [project] 中的字符串数组，保留注释与其他配置。"""
+    if not replacements:
+        return pyproject_text
+    project = re.search(r"(?m)^[ \t]*\[project\][ \t]*(?:#[^\n]*)?\n", pyproject_text)
+    if project is None:
+        raise UpgradeError("Cannot locate [project] in pyproject.toml")
+    rest = pyproject_text[project.end():]
+    table = re.search(r"(?m)^[ \t]*\[", rest)
+    body = rest if table is None else rest[:table.start()]
+    assignment = re.search(r"(?m)^[ \t]*dependencies[ \t]*=[ \t]*\[", body)
+    if assignment is None:
+        raise UpgradeError("Cannot locate [project].dependencies in pyproject.toml")
+    token = r'''"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|#[^\n]*'''
+    array = re.match(rf"(?:{token}|[,\s])*(?=\])", body[assignment.end():])
+    if array is None:
+        raise UpgradeError("Cannot locate the end of [project].dependencies in pyproject.toml")
+
+    def replacement(match: re.Match[str]) -> str:
+        value = match[0]
+        if value.startswith("#"):
+            return value
+        spec = tomllib.loads(f"spec = {value}")["spec"]
+        return json.dumps(replacements[spec], ensure_ascii=False) if spec in replacements else value
+
+    start = project.end() + assignment.end()
+    end = start + array.end()
+    edited = pyproject_text[:start] + re.sub(token, replacement, array[0]) + pyproject_text[end:]
+    # 用 TOML 解析结果核对定位和替换，避免把多行值中的相似文本当成依赖数组。
+    expected = tomllib.loads(pyproject_text)
+    expected["project"]["dependencies"] = [replacements.get(spec, spec)
+                                            for spec in expected["project"]["dependencies"]]
+    if tomllib.loads(edited) != expected:
+        raise UpgradeError("Cannot safely edit [project].dependencies in pyproject.toml")
+    return edited
 
 
 def direct_names(pyproject_text: str) -> set[str]:
@@ -113,27 +152,32 @@ def plan_python(updates: Mapping[str, tuple[str, str]], direct: set[str]) -> tup
 def upgrade_python(check: bool) -> dict[str, Any]:
     original_pyproject, original_lock = PYPROJECT.read_text(encoding="utf-8"), LOCK.read_text(encoding="utf-8")
     pins = pinned_dependencies(original_pyproject)
-    unpinned = original_pyproject
-    for spec, _ in pins.values():
-        unpinned = unpinned.replace(f'"{spec}"', f'"{spec.split("==")[0]}"')
+    unpinned = replace_dependencies(original_pyproject, {spec: spec.split("==")[0] for spec, _ in pins.values()})
+    with TemporaryDirectory(prefix="kototoki-upgrade-") as directory:
+        project = Path(directory)
+        (project / PYPROJECT.name).write_text(unpinned, encoding="utf-8")
+        (project / LOCK.name).write_text(original_lock, encoding="utf-8")
+        shutil.copyfile(REPO / ".python-version", project / ".python-version")
+        preview = run_uv("lock", "--dry-run", "--upgrade", cwd=project)
+    allowed, skipped = plan_python(parse_updates(preview), direct_names(original_pyproject))
+    if check or not allowed:
+        return {"status": "available" if allowed else "up to date", "upgrades": allowed, "skipped_major": skipped}
     try:
-        PYPROJECT.write_text(unpinned, encoding="utf-8", newline="\n")
-        allowed, skipped = plan_python(parse_updates(run_uv("lock", "--dry-run", "--upgrade")),
-                                       direct_names(original_pyproject))
-        if check or not allowed:
-            PYPROJECT.write_text(original_pyproject, encoding="utf-8", newline="\n")
-            return {"status": "available" if allowed else "up to date", "upgrades": allowed, "skipped_major": skipped}
+        atomic_write_text(PYPROJECT, unpinned)
         changes = parse_updates(run_uv("lock", *[arg for name in allowed for arg in ("-P", name)]))
         versions = locked_versions(LOCK.read_text(encoding="utf-8"))
-        repinned = unpinned
-        for name, (spec, _) in pins.items():
-            repinned = repinned.replace(f'"{spec.split("==")[0]}"', f'"{spec.split("==")[0]}=={versions[name]}"')
-        PYPROJECT.write_text(repinned, encoding="utf-8", newline="\n")
+        repinned = replace_dependencies(original_pyproject,
+                                        {spec: f"{spec.split('==')[0]}=={versions[name]}"
+                                         for name, (spec, _) in pins.items()})
+        atomic_write_text(PYPROJECT, repinned)
         run_uv("lock")
         run_uv("sync", "--locked")
-    except BaseException:
-        PYPROJECT.write_text(original_pyproject, encoding="utf-8", newline="\n")
-        LOCK.write_text(original_lock, encoding="utf-8", newline="\n")
+    except BaseException as error:
+        for path, original in ((PYPROJECT, original_pyproject), (LOCK, original_lock)):
+            try:
+                atomic_write_text(path, original)
+            except BaseException as restore_error:
+                error.add_note(f"Failed to restore {path}: {type(restore_error).__name__}: {restore_error}")
         raise
     return {"status": "upgraded", "changes": changes, "skipped_major": skipped,
             "pending": "mise run smoke ct2_after_torch 与小批量 mise run subtitles（占 GPU，须用户批准）"}
@@ -142,20 +186,21 @@ def upgrade_python(check: bool) -> dict[str, Any]:
 # --- 入口 -------------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", action="store_true", help="只报告可升级项，不改文件")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="在临时项目中解析依赖，只在终端报告")
     args = parser.parse_args(argv)
     out = REPORT_ROOT / utc_now().replace(":", "").replace("-", "")
     report: dict[str, Any] = {"created_at": utc_now(), "check": args.check}
     failed = False
     try:
         report["python"] = upgrade_python(args.check)
-    except UpgradeError as error:
+    except (UpgradeError, OSError) as error:
+        if isinstance(error, OSError):
+            traceback.print_exc(file=sys.stderr)
         report["python"] = {"status": "failed", "error_type": type(error).__name__, "error": str(error)}
-        failed = True
-    except OSError as error:
-        traceback.print_exc(file=sys.stderr)
-        report["python"] = {"status": "failed", "error_type": type(error).__name__, "error": str(error)}
+        if notes := getattr(error, "__notes__", ()):
+            report["python"]["rollback_errors"] = notes
         failed = True
     print(f"python: {json.dumps(report['python'], ensure_ascii=False)}", flush=True)
     if not args.check:

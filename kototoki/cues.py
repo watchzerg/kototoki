@@ -24,10 +24,8 @@ import unicodedata
 from typing import Any, cast
 
 from kototoki import recipes
+from kototoki.config import validate_cue_rules
 from kototoki.srt import format_srt_ms, milliseconds
-
-RULE_KEYS = frozenset({"max_chars", "max_duration_s", "min_duration_s", "max_gap_s",
-                       "sentence_endings", "soft_breaks", "lead_out_s"})
 
 Interval = tuple[float, float]
 
@@ -135,19 +133,9 @@ def _within_one_span(spans: list[Interval], start: float, end: float) -> bool:
     return False
 
 
-def _check_rules(rules: Mapping[str, Any]) -> None:
-    if set(rules) != RULE_KEYS:
-        raise ValueError(f"cue rules must have exactly the keys {sorted(RULE_KEYS)}")
-    if not (isinstance(rules["max_chars"], int) and rules["max_chars"] >= 1):
-        raise ValueError("max_chars must be a positive integer")
-    if not rules["max_duration_s"] > 0 or rules["min_duration_s"] < 0 or rules["max_gap_s"] < 0 \
-            or rules["lead_out_s"] < 0:
-        raise ValueError("cue durations must be nonnegative and max_duration_s positive")
-
-
 def build_cues(align: Mapping[str, Any], rules: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     """返回 (`ja-cues.json` payload, `ja.srt` 文本)；没有可渲染文字时得到零条目。"""
-    _check_rules(rules)
+    validate_cue_rules(rules)
     text = align["text"]
     times, sources, fallback_windows = _backfill(align)
     speech = _speech_spans(align)

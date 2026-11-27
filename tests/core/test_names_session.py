@@ -205,6 +205,17 @@ class BuildDocumentTests(Case):
         self.assertIn(trace_label, msg)
         self.assertNotIn(str(self.h.root), msg)
 
+    def test_count_tokens_transport_failure_keeps_session_running(self) -> None:
+        for error in (TimeoutError("timeout"), ConnectionResetError("connection reset")):
+            with self.subTest(error=type(error).__name__):
+                self.h.count_result = error
+                self.h.replies = [reply()]
+                with self.h.session() as session, self.assertLogs("kototoki.names", level="WARNING"):
+                    result = names.build_document(self.work, self.doc, session, 7)
+                    self.assertEqual(result.status, "ok")
+                    self.assertTrue(result.payload["build"]["prompt_check"].startswith("skipped ("))
+                    self.assertIsNotNone(session.server)
+
     def test_refused_strata_fails_this_and_every_later_document(self) -> None:
         self.h.start_failures = [StrataRefused("another Strata launch is serving")]
         with self.h.session() as session:

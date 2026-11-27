@@ -28,7 +28,7 @@ covers:
 - w0 窗口失败（含被整窗守卫置空）：窗口仍记失败，不以 x0 替代（`decision = w0_failed`）。
 - x0 窗口失败（含触顶）：取 w0，不裁判（`x0_failed`）。
 - 两路规范化后相同：取 w0，不打分（`identical`）。
-- 原文无法规范化：取 w0（`guard = normalize_failed`）；合并结果为空而 w0 非空：保持 w0（`guard = empty_result`）。
+- 原文或合并结果无法规范化时，取 w0（`guard = normalize_failed`）。合并后回退时保留各区间分数，所有区间记为未翻转。合并结果为空而 w0 非空时，也取 w0（`guard = empty_result`）。
 - 打分抛 `RuntimeError`／`ValueError`（如 `align` 返回数量不符）：取 w0，记一条 WARNING（只记窗口序号与异常摘要，按每文件同类去重堆栈：首次附 `exc_info`、后续单行），计入 `score_error`，不作为窗口级失败、不中断文件。
 - 被守卫折叠的窗口照常裁判，hyp_w 与 `w0_text` 都是折叠后的文字。x0 那一路不过守卫：x0 自己的复读只有在裁判选中它时才会进合并结果。
 - 不做：幻觉过滤、叠加 Qwen 或 MMS 分数、长度项。

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from http.client import IncompleteRead
 import json
 from pathlib import Path
 import subprocess
@@ -228,6 +229,55 @@ class StrataServerTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("2", warnings[0].getMessage())
         self.assertIn("TimeoutError: status poll timed out", warnings[0].getMessage())
+
+    def test_probe_timeout_counts_toward_start_failure_budget(self) -> None:
+        def get(url: str) -> dict[str, Any]:
+            if url.endswith("/v1/models"):
+                raise TimeoutError("fixture")
+            return self.fake.get(url)
+
+        config = mock.Mock()
+        config.paths.work_dir = self.root
+        config.paths.input_dir = self.root / "inputs"
+        session = S.Session(config, server_factory=lambda _path, _callback: self.server(get=get))
+        with self.assertLogs("kototoki.strata", level="WARNING"), \
+                self.assertRaisesRegex(InfraFailure, "readiness probe failed"):
+            session.ensure_started()
+        self.assertEqual(session.start_failures, 1)
+        self.assertEqual(self.verbs(), ["launch --no-tui --model iq3_s", "launch --stop"])
+        self.assertEqual(self.pids, [None])
+
+    def test_bad_resource_sample_does_not_abort_startup(self) -> None:
+        status_calls = 0
+
+        def get(url: str) -> Any:
+            nonlocal status_calls
+            if url.endswith("/v1/status"):
+                status_calls += 1
+                if status_calls == 2:
+                    raise IncompleteRead(b"")
+                if status_calls == 3:
+                    return []
+            return self.fake.get(url)
+
+        with self.assertLogs("kototoki.strata", level="WARNING"), self.server(get=get):
+            self.assertEqual(self.pids, [4242])
+        resources = read_json(self.root / "resources.json")
+        self.assertEqual(resources["errors"], 2)
+        self.assertEqual(self.pids, [4242, None])
+
+    def test_sampler_finish_failure_still_stops_strata_and_preserves_body_error(self) -> None:
+        def fail_finish(sampler: ResourceSampler) -> None:
+            sampler.stop()
+            raise RuntimeError("sampler failure")
+
+        with self.assertLogs("kototoki.strata", level="ERROR") as logs, \
+                self.assertRaisesRegex(ValueError, "body failure"), \
+                mock.patch.object(ResourceSampler, "finish", autospec=True, side_effect=fail_finish), self.server():
+            raise ValueError("body failure")
+        self.assertIn("sampler failure", logs.output[0])
+        self.assertEqual(self.verbs()[-1], "launch --stop")
+        self.assertEqual(self.pids, [4242, None])
 
     def test_exit_emits_single_error_when_final_sample_raises_unexpected(self) -> None:
         status_calls = 0
