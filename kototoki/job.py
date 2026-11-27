@@ -39,6 +39,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -76,6 +77,15 @@ class WorkLocked(RuntimeError):
 
 class GpuLocked(RuntimeError):
     """`.local/gpu.lock` 被其他作业持有或残留。"""
+
+
+class TerminatedBySignal(BaseException):
+    """运行期间收到 SIGTERM／SIGHUP（如 `systemctl --user stop`）。继承 `BaseException`：与 `KeyboardInterrupt` 一样
+    不被 `except Exception` 吞掉，走 `run` 的异常兜底与 finally 收尾；退出码 128＋`signum` 由 `__main__` 算出。"""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(f"terminated by signal {signum}")
+        self.signum = signum
 
 
 class WorkerCrashed(RuntimeError):
@@ -794,7 +804,7 @@ def publish(ctx: _Context, video: VideoFile, text: str, translate_dir: str, untr
 
 def _log_aborted(error: BaseException) -> None:
     logger.error(f"[run] ABORTED: {type(error).__name__}",
-                 exc_info=None if isinstance(error, KeyboardInterrupt) else error)
+                 exc_info=None if isinstance(error, (KeyboardInterrupt, TerminatedBySignal)) else error)
 
 
 def _cleanup_step(action: Callable[..., Any], *args: Any) -> None:
@@ -814,20 +824,57 @@ def _cleanup_run(summary: Summary, gpu_lock: ProcessLock | None, work_lock: Proc
         _cleanup_step(_log_summary, summary)
 
 
+_TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def _ignore_termination_signals() -> None:
+    for signum in _TERMINATION_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
+@contextlib.contextmanager
+def _signals_as_exceptions() -> Iterator[None]:
+    """`run` 期间把 SIGTERM、SIGHUP 转成 `TerminatedBySignal`；退出时复原进入前的 handler。只能在主线程调用。"""
+    def raise_terminated(signum: int, frame: Any) -> None:
+        _ignore_termination_signals()  # 一次终止只抛一次：清理期间再来的信号直接丢弃，不产生第二条 ABORTED
+        raise TerminatedBySignal(signum)
+
+    previous = {signum: signal.signal(signum, raise_terminated) for signum in _TERMINATION_SIGNALS}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def run(config: Config, *, worker_command: Callable[[str, Path], list[str]] = worker_command,
         sleep: Callable[[float], None] = time.sleep, console: TextIO | None = None) -> Summary:
-    """跑完一批；工作根锁冲突抛 `WorkLocked`，GPU 锁冲突抛 `GpuLocked`（已完成的 CPU 产物保留，可续跑）。"""
+    """跑完一批；工作根锁冲突抛 `WorkLocked`，GPU 锁冲突抛 `GpuLocked`，收到 SIGTERM／SIGHUP 抛 `TerminatedBySignal`
+    （已完成的 CPU 产物保留，可续跑）。信号处理在取工作根锁之前装上，返回或抛出后复原。"""
+    with _signals_as_exceptions():
+        return _run_with_locks(config, worker_command, sleep, console)
+
+
+def _run_with_locks(config: Config, worker_command: Callable[[str, Path], list[str]],
+                      sleep: Callable[[float], None], console: TextIO | None) -> Summary:
     input_dir = config.paths.input_dir
     root = artifacts.work_root(config.paths.work_dir, input_dir)
     work_lock = ProcessLock(root / artifacts.LOCK, "work directory lock",
                             {"config": str(config.source), "input_dir": str(input_dir)})
+    # 取锁到进入 try 之间屏蔽终止信号：信号只会挂起，到 try 内第一句解除屏蔽时才投递，
+    # 因此"锁已取到、释放保证还没生效"的窗口里不会被打断而漏锁。
+    signal.pthread_sigmask(signal.SIG_BLOCK, _TERMINATION_SIGNALS)
     try:
         work_lock.acquire(break_stale=config.break_stale_lock)
-    except LockError as error:
-        raise WorkLocked(str(error)) from error
+    except BaseException as error:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATION_SIGNALS)
+        if isinstance(error, LockError):
+            raise WorkLocked(str(error)) from error
+        raise
     summary = Summary()
     work_released = False
     try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, _TERMINATION_SIGNALS)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         with _run_logging(root / f"run-{stamp}.log", console):
             gpu_lock: ProcessLock | None = None
@@ -851,6 +898,9 @@ def run(config: Config, *, worker_command: Callable[[str, Path], list[str]] = wo
                 _log_aborted(error)
                 raise
             finally:
+                # 清理期间忽略终止信号（handler 由 `_signals_as_exceptions` 退出时复原），
+                # 且先忽略再置 work_released，之后的信号不会打断两把锁的释放登记。
+                _ignore_termination_signals()
                 work_released = True
                 _cleanup_run(summary, gpu_lock, work_lock)
     finally:

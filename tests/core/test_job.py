@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -715,6 +716,72 @@ class RunLogTests(JobCase):
         self.assertIn("ERROR    [run] ABORTED: OSError", third_text)
         self.assertIn("summary disk full", third_text)
 
+    def assert_signal_abort(self, *, gpu_lock_held: bool) -> None:
+        """信号终止后的共同断言：运行日志有 ABORTED（无 traceback）与 summary，锁已释放。"""
+        (log,) = self.run_logs()
+        text = log.read_text(encoding="utf-8")
+        self.assertIn("ERROR    [run] ABORTED: TerminatedBySignal", text)
+        self.assertNotIn("Traceback", text)
+        self.assertIn("[summary]", text)
+        self.assertFalse((self.work_root / artifacts.LOCK).exists())
+        if gpu_lock_held:
+            self.assertFalse(self.config.gpu_lock.exists())
+
+    def test_sigterm_during_scan_reaches_run_log_and_releases_work_lock(self) -> None:
+        self.make_inputs("a.mkv")
+        config = replace(self.config, run=replace(self.config.run, stable_check_s=5.0))
+        before = signal.getsignal(signal.SIGTERM)
+
+        def sleep(seconds: float) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        with self.assertRaises(job.TerminatedBySignal) as raised:
+            self.run_job(config, sleep=sleep)
+        self.assertEqual(raised.exception.signum, signal.SIGTERM)
+        self.assert_signal_abort(gpu_lock_held=False)
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_second_signal_during_cleanup_does_not_add_second_aborted_line(self) -> None:
+        self.make_inputs("a.mkv")
+        config = replace(self.config, run=replace(self.config.run, stable_check_s=5.0))
+        real_log_summary = job._log_summary
+
+        def sleep(seconds: float) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        def summary_after_second_signal(summary) -> None:
+            os.kill(os.getpid(), signal.SIGHUP)
+            real_log_summary(summary)
+
+        with mock.patch("kototoki.job._log_summary", summary_after_second_signal), \
+                self.assertRaises(job.TerminatedBySignal):
+            self.run_job(config, sleep=sleep)
+        self.assert_signal_abort(gpu_lock_held=False)
+        (log,) = self.run_logs()
+        self.assertEqual(log.read_text(encoding="utf-8").count("[run] ABORTED"), 1)
+
+    def test_sighup_during_gpu_stage_reaches_run_log_and_releases_both_locks(self) -> None:
+        self.make_inputs("a.mkv")
+        before = signal.getsignal(signal.SIGHUP)
+
+        def stage_then_hup(ctx, stage, batch) -> None:
+            ctx.ensure_gpu_lock()
+            self.assertTrue(self.config.gpu_lock.exists())
+            os.kill(os.getpid(), signal.SIGHUP)
+
+        with mock.patch("kototoki.job.run_gpu_stage", stage_then_hup), \
+                self.assertRaises(job.TerminatedBySignal) as raised:
+            self.run_job()
+        self.assertEqual(raised.exception.signum, signal.SIGHUP)
+        self.assert_signal_abort(gpu_lock_held=True)
+        self.assertIs(signal.getsignal(signal.SIGHUP), before)
+
+    def test_main_maps_signal_termination_to_128_plus_signal_number(self) -> None:
+        with mock.patch("kototoki.__main__.load", return_value=self.config), \
+                mock.patch("kototoki.__main__.job.run", side_effect=job.TerminatedBySignal(signal.SIGTERM)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main([str(self.toml)]), 143)
+
     def test_cross_process_correlation_and_unknown_event_id_fallback(self) -> None:
         # 未知进度事件 id 回退保留原 id；worker 启动 pid 与文件数、重启分隔行及 work_id 双向可关联
         self.make_inputs("a.mkv", "b.mkv")
@@ -790,7 +857,7 @@ class RunLogTests(JobCase):
             "sys.path.insert(0, sys.argv[1])\n"
             "import fake_worker\n"
             "if sys.argv[2] == 'asr':\n"
-            "    sys.stderr.write('2026-11-27 00:00:00Z [     0.1s] ERROR    [asr] startup failed: RuntimeError\\n')\n"
+            "    sys.stderr.write('2026-11-27 00:00:00Z [     0.1s] ERROR    [asr] worker startup failed: RuntimeError\\n')\n"
             "    sys.stderr.flush()\n"
             "    sys.stdout.buffer.write(json.dumps({'event': 'startup_failed', 'error_type': 'RuntimeError'}).encode() + b'\\n')\n"
             "    sys.stdout.buffer.flush()\n"

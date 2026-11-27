@@ -1,6 +1,6 @@
 """`python -m kototoki [kototoki.toml]`：读配置、检查工作目录位置、跑一批（规格 §1、§10）。
 
-退出码见 `kototoki.job`：0 全部成功；1 有文件失败；2 配置或工作目录不可用；3 同一目标目录已有编排器在运行；4 GPU 锁冲突。
+退出码见 `kototoki.job`：0 全部成功；1 有文件失败；2 配置或工作目录不可用；3 同一目标目录已有编排器在运行；4 GPU 锁冲突；128＋信号编号：运行期间被 SIGTERM（143）或 SIGHUP（129）终止（运行日志以 ABORTED 与 summary 收尾，锁已释放）。
 
 模块页：docs/architecture/modules/batch-orchestration.md。
 """
@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     except job.GpuLocked as error:
         print(f"GPU locked: {error}", file=sys.stderr)
         return job.EXIT_GPU_LOCKED
+    except job.TerminatedBySignal as error:  # 运行日志已记 ABORTED，这里只换算退出码，不再打印
+        return 128 + error.signum
     return summary.exit_code
 
 

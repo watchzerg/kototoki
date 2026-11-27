@@ -131,7 +131,7 @@ def run_worker(jobs_path: Path, start: Callable[[Jobs], Callable[[FileJob], Mapp
         stage = jobs.stage
         process = start(jobs)
     except Exception as error:
-        logger.error("[%s] startup failed: %s", stage, type(error).__name__, exc_info=error)
+        logger.error("[%s] worker startup failed: %s", stage, type(error).__name__, exc_info=error)
         emit_progress({"event": "startup_failed", "error_type": type(error).__name__, "message": str(error)}, stream)
         return EXIT_FATAL
     emit_progress({"event": "started"}, stream)

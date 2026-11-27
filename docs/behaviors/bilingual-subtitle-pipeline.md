@@ -81,6 +81,7 @@ merge 阶段写一份副本到工作目录 `publish/`，再原子写到源文件
 - **专名建表失败**：超预算或回复格式始终不合格时写空表并记 WARNING，影片照常翻译与发布；Strata 起不来、OOM、HTTP 或传输失败是该影片 `names` 阶段的文件级失败（[失败收敛][fail]）。
 - **Strata 不可用**：Strata 被拒绝（`StrataRefused`），或整批启动失败累计 3 次后，本批其余需要模型的影片在 names 与 translate 两个阶段都直接失败（[阶段链与调度][chain-gpu]）。
 - **并发与 GPU 冲突**：同一 `input_dir` 已有编排器在运行时退出码 3；撞 GPU 锁时整批以退出码 4 结束、不写逐文件 `failure.json`，已完成的产物保留，可续跑（[阶段链与调度][chain-gpu]）。
+- **被信号终止**：运行期间收到 SIGTERM 或 SIGHUP（如 `systemctl --user stop`）时，运行日志以 `[run] ABORTED: TerminatedBySignal` 与 `[summary]` 收尾，已持有的锁全部释放，进程以 128＋信号编号退出（SIGTERM 为 143、SIGHUP 为 129）；已完成的产物保留，可续跑。
 
 ## 相关模块
 
