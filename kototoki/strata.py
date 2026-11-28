@@ -74,7 +74,7 @@ __all__ = [
 ]
 
 # Strata 服务身份（ADR-0021「Q3 服务与运行顺序」）：产品用 `strata launch --no-tui --model iq3_s` 启动，`probe` 逐项核对。
-# 翻译配方 `q3-translate-v1` 与建表配方 `q3-names-v3` 的运行时身份都取这里的值（不含 Strata 版本，ADR-0034「Strata 版本」）。
+# 翻译配方 `q3-translate-v2` 与建表配方 `q3-names-v3` 的运行时身份都取这里的值（不含 Strata 版本，ADR-0034「Strata 版本」）。
 MODEL = "qwen3.8-flash-next-iq3_s"
 STRATA_SERIES = "0.2"  # `strata --version` 须报 `strata 0.2.<…>`；实际版本与 build 记进 strata.json
 STRATA_LAUNCH = "default"

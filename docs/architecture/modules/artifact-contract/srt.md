@@ -12,6 +12,7 @@ covers:
 - 解析与渲染源自 `archive/2026-11-18-pre-research-restructure:experiments/translation_flow/srt.py`。重复编号、坏时间行、非正时长或空字幕报错。解析忽略文件末尾的空白行，行内可含空格和制表符，字幕正文中的空格原样保留。空白输入解析为零条目，零条目渲染为空串。读取容忍 UTF-8 BOM。
 - `format_srt_ms([(start_ms, end_ms, text), ...])` 从 1 编号写出整数毫秒条目；时长非正即报错。日文 cue 与内嵌字幕清洗都用它。
 - 秒到毫秒由调用方先用 `milliseconds` 取整：`floor(x*1000+0.5)`，不用 `round`。
+- 每条 cue 的 `id` 是文档内解析序号的字符串（`"1"` 起，不用 SRT 原编号），完整身份是 `(source_sha256, id)`；翻译提示直接拿它当 key（ADR-0043）。
 - 字幕文字规则唯一出处 `subtitle_text_problem`，含翻译回复解析在内共用。
 - 时间行四段到整数毫秒是 `time_parts_ms`，解析与内嵌字幕清洗共用；毫秒格式化只有 `srt` 一处实现。
 - `write_srt(text, path, *, reason=None)` 原子写出；替换既有字幕文件时经标准库 `logging` 记 `INFO`（对象与原因，不记字幕正文），首次新建不记；是否允许覆盖现有文件由调用方按发布规则判定。

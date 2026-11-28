@@ -17,7 +17,7 @@
 | 产品架构、输入与发布 | 阶段 × 整批、每阶段一个子进程，配置驱动，按身份与配方 hash 续跑；音频也是输入；工作目录在 `work_dir`；只把 `ja-zh.srt` 发布到源文件旁，已存在即跳过 | [0007](0007-bilingual-subtitle-pipeline-architecture.md) |
 | 内嵌日文字幕 | 有可用日文文本字幕轨时跳过 STT，从 `names` 起走原链 | [0024](0024-embedded-japanese-subtitles.md) |
 | 翻译基线（唯一）与历史身份 | Q3 是唯一翻译基线，新测试以它为对照；Q2、Q1、Q0、F1、H0 只作前任或历史身份，引用须写明 | [0021](0021-q3-strata-names-baseline.md) |
-| 产品翻译 | `q3-translate-v1`：Q3 翻译规则＋按条收下、只追问未解决的 cue；Strata 由产品启停，与建表共用一个 session | [0029](0029-translate-per-cue-resolution.md) |
+| 产品翻译 | `q3-translate-v2`：Q3 翻译规则＋按条收下、只追问未解决的 cue，提示里的 cue key 用 `ja.srt` 解析序号；Strata 由产品启停，与建表共用一个 session | [0029](0029-translate-per-cue-resolution.md)、[0043](0043-translate-ordinal-cue-keys.md) |
 | 产品建表与专名 | 研究线已结题；`names` 阶段按 `q3-names-v3` 在 Strata 上建表，空表合法，表只经翻译注入 | [0028](0028-names-accept-empty-table.md) |
 | 方法禁区 | 不自动选用"翻译多次再挑选"类方法；可靠性重试、按条追问与拆分不算 | [0008](0008-no-multi-translation-selection.md) |
 | 产品包边界与失败级别 | GPU 锁冲突进程级结束整批；产品不为研究侧留代码；核心测试不导入研究代码 | [0025](0025-product-package-boundaries.md) |
@@ -36,7 +36,7 @@
 - **ASR 整窗守卫**：0023（11-10 采纳、11-11 实现，复读守卫，`guard-v2`）→ 0030（11-18，加语速与幻听句，`guard-v3`）。现行见 [0030](0030-asr-window-plausibility-guard.md)。
 - **翻译模型与流程（H0）**：0004（10-06，Q3_K_M greedy）→ 0005（10-07，APEX-I-Compact，`official30b-cached-v1`）→ 0006（10-11，`b10-joint`）→ 0009／0010（10-17，`dp6-grp` → `dp10-cut`）→ 0015（10-21，命名 H0）→ 0018（11-08，退出基线）→ 0019（11-08，退出产品）。历史身份见 [0021](0021-q3-strata-names-baseline.md)。
 - **Q 线基线**：0015（10-21，Q0 `qwen-wide`）→ 0016（11-08，Q1 只注入 high）→ 0017（11-08，Q2 Strata 默认启动）→ 0018（11-08，Q2 唯一基线）→ 0021（11-09，Q3 Strata 建表）。现行见 [0021](0021-q3-strata-names-baseline.md)。
-- **产品翻译配方**：0007（10-13，`b10-joint-degrade-v1`）→ 0011（10-18，`dp10-cut-degrade-v1`）→ 0019（11-08，`q2-degrade-v1`，Strata 由产品启停）→ 0022（11-09，与建表共用 session）→ 0029（11-17，`q3-translate-v1`，按条收下）。现行见 [0029](0029-translate-per-cue-resolution.md)。
+- **产品翻译配方**：0007（10-13，`b10-joint-degrade-v1`）→ 0011（10-18，`dp10-cut-degrade-v1`）→ 0019（11-08，`q2-degrade-v1`，Strata 由产品启停）→ 0022（11-09，与建表共用 session）→ 0029（11-17，`q3-translate-v1`，按条收下）→ [0043](0043-translate-ordinal-cue-keys.md)（11-29，`q3-translate-v2`，cue key 改为解析序号）。现行见 [0029](0029-translate-per-cue-resolution.md)、[0043](0043-translate-ordinal-cue-keys.md)。
 - **专名与产品建表**：0013（10-19，研究线结题）→ 0014（10-19，进产品 `names` 阶段，27B 建表）→ 0019（11-08，只注入不替换）→ 0022（11-09，切到 Strata，`q3-names-v1`）→ 0026（11-12，放宽输出上限与预算，`q3-names-v2`）→ 0028（11-17，空表合法，`q3-names-v3`）。现行见 [0028](0028-names-accept-empty-table.md)。
 - **产品输入、工作目录与发布**：0007（10-13，只扫视频、镜像发布到 `output_dir`）→ 0020（11-08，音频输入、`work_dir`、发布到源文件旁）→ 0024（11-11，内嵌日文字幕跳过 STT）→ 0027（11-17，不再流复制原始音轨）。现行见 [0007](0007-bilingual-subtitle-pipeline-architecture.md)、[0024](0024-embedded-japanese-subtitles.md)。
 - **产品包与研究代码的边界**：0007（10-13，产品不导入 `experiments.*`）→ 0014（10-19，共享 `llama_server.py`）→ 0022（11-09，产品不再起 llama-server）→ 0025（11-11，产品不为研究侧留代码，GPU 锁冲突进程级）→ 0031（11-18，删除研究代码，研究改放 `research/`）→ 0038（11-22，研究、跑次与行为规格按 setup-project 规范移入 `docs/`）→ 0039（11-22，文档检查改用 setup-project 自带脚本）。现行见 [0025](0025-product-package-boundaries.md)、[0031](0031-research-layout-and-lightweight-records.md)、[0038](0038-setup-project-doc-layout.md)。
@@ -55,7 +55,7 @@
 | [0024](0024-embedded-japanese-subtitles.md) | 有内嵌日文文本字幕轨的文件跳过 STT | 有效 |
 | [0025](0025-product-package-boundaries.md) | 产品包边界与失败级别 | 有效；第 4 点中 `tests/equivalence/` 实时对照层由 0031 替代 |
 | [0028](0028-names-accept-empty-table.md) | 产品 names 阶段与专名一致性研究线 | 有效（并入 0013、0014、0022 除第 3–5 点、0026） |
-| [0029](0029-translate-per-cue-resolution.md) | 产品翻译（`q3-translate-v1`）与 Strata session | 有效；Strata 版本条款由 0034 替代（并入 0019、0022 第 3–5 点） |
+| [0029](0029-translate-per-cue-resolution.md) | 产品翻译（`q3-translate-v1`）与 Strata session | 有效；Strata 版本条款由 0034 替代，配方身份与「请求规则」第 2 点的逐字节相同由 0043 替代（并入 0019、0022 第 3–5 点） |
 | [0030](0030-asr-window-plausibility-guard.md) | ASR 整窗守卫（`guard-v3`） | 有效；产品 W0 配方身份由 0035 替代（并入 0023） |
 | [0031](0031-research-layout-and-lightweight-records.md) | 研究按轮次放进 `research/`，记录精简，冻结靠 git | 有效；R7 的 `.scratch/` 票据部分由 0037 替代，R1 等处的路径由 0038 替代，R8 的脚本检查由 0039 替代 |
 | [0033](0033-ffmpeg-branch-lock.md) | 资产清单与安装，ffmpeg 只锁维护分支 | 被 0034 替代（并入 0032） |
@@ -68,8 +68,9 @@
 | [0040](0040-project-mise-pins-uv-only.md) | 项目 `mise.toml` 只钉 uv，不再钉 just | 被 0041 替代 |
 | [0041](0041-mise-tasks-and-env.md) | 由 mise 统一管理工具、环境变量与 task，移除 just | 有效 |
 | [0042](0042-x0-duration-token-cap.md) | 产品 x0 的 `max_new_tokens` 改为 `32 + ceil(10 × 秒数)` | 有效 |
+| [0043](0043-translate-ordinal-cue-keys.md) | 翻译提示的 cue key 改为 `ja.srt` 解析序号（`q3-translate-v2`） | 有效 |
 
-新 ADR 编号从 0043 起。
+新 ADR 编号从 0044 起。
 
 ## 记录新决定
 
@@ -85,6 +86,7 @@
 
 ## 更新记录
 
+- 2026-11-29：ADR-0043 翻译提示的 cue key 改为 `ja.srt` 解析序号，产品翻译配方 `q3-translate-v2`（`kototoki-si6`）。
 "当前有效决定"表的改动日志，新的一行加在最前。
 
 - 2026-11-29：ADR-0042 产品 x0 生成上限由固定 4096 改为随窗口时长（`x0-qwen3-asr-1.7b-duration-cap-v2`），X0 与 CROSS hash 随之改变。

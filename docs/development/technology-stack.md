@@ -13,7 +13,7 @@
 
   产品不起 llama-server，清单里也不再有 llama.cpp（[ADR-0033](../adr/0033-ffmpeg-branch-lock.md)）。选型依据见 [ADR-0007](../adr/0007-bilingual-subtitle-pipeline-architecture.md) 与下文[选版规则](#选版规则)。
 - 产品媒体提取调用 ffmpeg／ffprobe 子进程：用 apt 装的系统包，配置默认从 PATH 查找（[ADR-0034「ffmpeg」](../adr/0034-ubuntu-only-platform.md#ffmpeg)）；派生 WAV 用默认 swr 重采样（2026-10-15 由 soxr 改回，票据 10），不要求 libsoxr；实际版本记在运行日志首行，见[依赖布局与资产清单](dependencies.md#ffmpeg)。Windows 时期的 BtbN 构建与验收记录只作历史。
-- 产品翻译配方为 `q3-translate-v1`（`kototoki/translate/recipes.py`，[ADR-0029](../adr/0029-translate-per-cue-resolution.md)）：Q2 规则（[ADR-0021](../adr/0021-q3-strata-names-baseline.md)）加回复按条收下、只追问未解决的 cue；切包同 `dp10-cut`，见 [GLOSSARY](../../GLOSSARY.md)。H0（Hy-MT2＋`dp10-cut`）只留在研究侧。
+- 产品翻译配方为 `q3-translate-v2`（`kototoki/translate/recipes.py`，[ADR-0029](../adr/0029-translate-per-cue-resolution.md)、[ADR-0043](../adr/0043-translate-ordinal-cue-keys.md)）：Q2 规则（[ADR-0021](../adr/0021-q3-strata-names-baseline.md)）加回复按条收下、只追问未解决的 cue；切包同 `dp10-cut`，见 [GLOSSARY](../../GLOSSARY.md)。H0（Hy-MT2＋`dp10-cut`）只留在研究侧。
 - 工具分工与依赖变更规则见 [Python 工具链](toolchain.md)。
 
 ## 依赖政策

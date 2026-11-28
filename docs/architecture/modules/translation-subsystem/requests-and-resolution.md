@@ -8,7 +8,7 @@ covers:
 
 `翻译子系统` 的子页：Q2 请求规则（切包、邻文、提示、专名注入、请求体、校验）、失败分类与按条解决（追问与拆分）。
 
-**请求**（Q2 规则）：每部影片是一个场景，cue ID 用 `srt.py` 的 `<sha8>-cue-<n>` 别名，cue 带 `ja.srt` 的起止秒。
+**请求**（Q2 规则）：每部影片是一个场景，cue ID 是 `srt.py` 给的文档内解析序号（`"1"`、`"2"`…，`cue_keys: srt-ordinal-v1`，ADR-0043），提示里的 key 就是它，不带源文件 hash 前缀（带前缀时模型会把有重复片段的前缀稳定抄错，`kototoki-si6`）；cue 带 `ja.srt` 的起止秒。
 
 - **切包**（`batching.gap_pack_cuts`，`gap-pack-v2`）：整个场景用动态规划取总惩罚最低的切法，每批待译 ≤10 条。
   - 每批代价 = (条数 − 10)² ＋ 批内每个 ≥2 s 停顿按秒数计 1 分；<6 条加 1000 分；批内有 ≥20 s 停顿不可行。
@@ -17,7 +17,7 @@ covers:
 - **只读邻文**（`batching.neighbours`，`wide-context-v1`）：前 20 条、后 5 条，只按条数取到场景边；可见总数（含待译）超过 35 条时先去后邻、再去前邻。追问与拆分的子节点用同一规则。
 - **提示**（`recipes.messages`，`qwen-joint-v1`）：两条 chat messages。system 是 joint 任务文本，该批有注入行时末尾追加 `qwen-name-table-v1` 的 header 与 `日文 → 中文` 逐行；user 是只读日文上下文（JSON）加待译 JSON `{"translations": {id: 日文}}`。文字与研究侧 `archive/2026-11-18-pre-research-restructure:experiments/translation_v3/qwen.py::messages` 逐字节相同。
 - **专名注入**（`recipes.name_rows`、`names_for_window`）：取 `name-table.json` 里 `confidence: high` 的实体，每个 `forms[]` 一行，按 `ja` 去重，跳过 `ja` 或 `zh` 为空的写法；某批只注入日文写法出现在该批可见台词（含只读邻文）里的行。表为空时不注入，翻译照常。只改 medium／low 条目不改变注入行。
-- **请求体**（`recipes.request_body`）：chat completions，无 grammar，思考关闭，`temperature 0.7、top_p 0.8、top_k 20`，`max_tokens` 4096，非流式，`seed` 取 `[translate] seed`（须为正整数）。同一节点最多两次：seed、seed＋1。批次的请求体与研究侧 `strata.request_body(qwen.messages(…))` 逐字节相同。
+- **请求体**（`recipes.request_body`）：chat completions，无 grammar，思考关闭，`temperature 0.7、top_p 0.8、top_k 20`，`max_tokens` 4096，非流式，`seed` 取 `[translate] seed`（须为正整数）。同一节点最多两次：seed、seed＋1。给定同样的 cue ID 时，批次的请求体与研究侧 `strata.request_body(qwen.messages(…))` 逐字节相同；产品与研究侧只差 ID 的写法。
 - **校验**（`recipes.parse_translation`）：严格 JSON（重复键拒绝）、恰好一个 `translations` 对象，否则抛 `ValueError`；再按条判：非空且无空行的收下，其余记为 `missing`／`empty`／`blank_line`；多出的 ID（记数 `extra_ids`）与顺序不看。
 - 每个 Strata session 首个 completion 的 `cache_n` 只记录，不据此判失败；输入 token 超过 Q1 预算（12224）只记 `over_q1_budget`，不判失败。
 
@@ -45,7 +45,7 @@ covers:
 ## 代码与验证入口
 
 - 代码：`kototoki/translate/recipes.py`、`batching.py`、`resolve.py`（`generate.py` 的 `run_step` 见[运行目录子页](run-directory.md#代码与验证入口)）。
-  - `tests/core/test_translate_recipes.py`：`RECIPE_HASH` 与名称；随机场景上的批次、窗口与请求体（含 seed＋1）合成一条 sha256 钉子；注入行规则（只收 `confidence: high`、形式去重）；逐条判定的解析；宽上下文只数 cue、不计停顿；gap-pack-v2 的 DP 与暴力一致、硬间隔必切、均匀场景偏好均匀批次。
+  - `tests/core/test_translate_recipes.py`：`RECIPE_HASH` 与名称；提示里的 key 是解析序号；随机场景上的批次、窗口与请求体（含 seed＋1）合成一条 sha256 钉子；注入行规则（只收 `confidence: high`、形式去重）；逐条判定的解析；宽上下文只数 cue、不计停顿；gap-pack-v2 的 DP 与暴力一致、硬间隔必切、均匀场景偏好均匀批次。
   - `tests/core/test_translate_resolve.py`：子节点的邻文规则、未翻译 cue 按段追问、仍为空的 cue 留作未翻译、结构失败对半拆到单条、超出 context 一次后对半拆、续跑复用已记节点、未翻译对该配方与 seed 为终态、`published.json` 的未翻译计数。
   - 测试精简（2026-11-22）后不再有测试覆盖：
     - 配方与请求：提示文本与请求体形状的字面量钉子；注入行的窗口过滤、`names_sha256` 只随条目、空表被拒、结构严格校验；场景 id、cue id 与时间随 ja.srt、可见上限先丢后侧；无注入时为朴素 Q2 system message；停顿处切点移向更长停顿。

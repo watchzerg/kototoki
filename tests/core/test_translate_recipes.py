@@ -1,4 +1,4 @@
-"""产品配方 `q3-translate-v1` 的身份钉子：配方 hash、与研究侧 Q2（归档 tag 中的 `archive/2026-11-18-pre-research-restructure:experiments/translation_v3/`
+"""产品配方 `q3-translate-v2` 的身份钉子：配方 hash、提示里的 cue key 取 `ja.srt` 解析序号（ADR-0043）、与研究侧 Q2（归档 tag 中的 `archive/2026-11-18-pre-research-restructure:experiments/translation_v3/`
 `qwen.py`、`strata.py` 与 `scene_batching_v6/v12.py::strata_recipe_data`）逐字节一致的切包、邻文、提示与请求体（摘要钉子），注入行与研究
 `names11.py::product_tables` 的规则一致（字面量钉子），回复校验。gap-pack-v2 切包用例移植自
 `archive/2026-11-18-pre-research-restructure:experiments/scene_batching_v6/test_v7.py`。本文件不导入研究代码。"""
@@ -17,7 +17,7 @@ from kototoki.translate import RECIPE_HASH
 from kototoki.translate import recipes as R
 from kototoki.translate.batching import Cue, Scene, build_batches, gap_pack_cuts, scene_from_document, silence
 
-Q3_TRANSLATE_V1_HASH = "1372b37146babf6817ffeacf4d0019af5eec319dc19cf7d62a1d5f1f7fde577d"  # runtime 去掉 Strata 版本前（ADR-0034）为 865bcd1d…
+Q3_TRANSLATE_V2_HASH = "e51911c4997dcc5df77f6ef730ec1d1afa467a46ce711c0f64b0a95744281162"  # ADR-0043；v1 为 1372b371…
 SEED = 20261008
 
 
@@ -73,18 +73,27 @@ def random_cues(rng: random.Random, n: int) -> list[tuple[str, str, float, float
 class RecipeIdentityTests(unittest.TestCase):
     def test_hash_is_pinned_and_exported(self) -> None:
         # ADR-0029：配方任何字段变化都要换 hash、并改这里与 ADR。
-        self.assertEqual(R.RECIPE_HASH, Q3_TRANSLATE_V1_HASH)
+        self.assertEqual(R.RECIPE_HASH, Q3_TRANSLATE_V2_HASH)
         self.assertEqual(RECIPE_HASH, object_hash(R.RECIPE))
-        self.assertEqual(R.RECIPE_NAME, "q3-translate-v1")
+        self.assertEqual(R.RECIPE_NAME, "q3-translate-v2")
+
+    def test_prompt_keys_are_srt_ordinals(self) -> None:
+        # kototoki-si6：带源文件 hash 前缀的 key 会被模型抄错；提示里只出现解析序号。
+        doc = parse_srt("7\n00:00:01,000 --> 00:00:02,000\nあ\n\n9\n00:00:03,000 --> 00:00:04,000\nい\n")
+        scene = scene_from_document(doc)
+        window = build_batches(scene)[0].to_window(scene)
+        user = R.messages(window, [])[1]["content"]
+        self.assertEqual(scene.ids, ["1", "2"])
+        self.assertEqual(json.loads(user.split(R.TARGET_HEADER, 1)[1]), {"translations": {"1": "あ", "2": "い"}})
 
 
 class Q2ByteIdentityTests(unittest.TestCase):
-    """产品的正常包请求必须与研究侧 Q2 逐字节相同（ADR-0029「请求规则」）。钉值取自 2026-11-11 的研究实现
+    """给定同样的 cue ID 时，产品的正常包请求与研究侧 Q2 逐字节相同（ADR-0029「请求规则」；产品的 ID 取法另见
+    `test_prompt_keys_are_srt_ordinals`，ADR-0043）。钉值取自 2026-11-11 的研究实现
     （`archive/2026-11-18-pre-research-restructure:experiments/translation_v3/` 的 batching、qwen、strata 与 `scene_batching_v6/v12.py::strata_recipe_data`
     组出的 Q2）。"""
 
     BATCHES_SHA256 = "b64af8526604f759934a18efec15f36645464a0018c4070ae326a6ba80944687"
-    PLAIN_BODY_SHA256 = "fa3ce2aa14439b779726b49e9ba61b97489611bdfac4fa399aa1ad70152f6a61"
 
     def test_batches_windows_and_request_bodies_are_pinned(self) -> None:
         rows = [{"source": "セイバー", "translation": "Saber"}, {"source": "士郎", "translation": "士郎"},

@@ -44,7 +44,7 @@
 
   产品自 2026-11-09 起按同一规则建表（[ADR-0029](docs/adr/0029-translate-per-cue-resolution.md)），2026-11-12 起输出上限放宽到 16384、提示预算到 32256（`q3-names-v2`，[ADR-0028](docs/adr/0028-names-accept-empty-table.md)），2026-11-17 起回复为空表不再重试（`q3-names-v3`，[ADR-0028](docs/adr/0028-names-accept-empty-table.md)），
 
-  翻译配方 `q3-translate-v1`（[ADR-0029](docs/adr/0029-translate-per-cue-resolution.md)，Q2 的翻译规则，回复按条收下、只追问未解决的 cue；此前 `q2-degrade-v1`，[ADR-0029](docs/adr/0029-translate-per-cue-resolution.md)）。
+  翻译配方 `q3-translate-v2`（[ADR-0029](docs/adr/0029-translate-per-cue-resolution.md)、[ADR-0043](docs/adr/0043-translate-ordinal-cue-keys.md)，Q2 的翻译规则，回复按条收下、只追问未解决的 cue，提示里的 cue key 用 `ja.srt` 解析序号；此前 `q2-degrade-v1`，[ADR-0029](docs/adr/0029-translate-per-cue-resolution.md)）。
 
   H0（Hy-MT2 30B-A3B APEX-I-Compact＋`dp10-cut`，[ADR-0021](docs/adr/0021-q3-strata-names-baseline.md)）不再是基线，只作历史对照身份，产品已不再使用（[翻译模型选择轮次](docs/research/2026-10-translation-model-selection.md)）。
 - **评估素材**：Heaven's Feel II／III 原版日文字幕为精确主参考，I 与 Black Panther 只作补充，素材规则见 [STT demo 轮次](docs/research/2026-10-stt-demo-w0-x0.md#测试)。

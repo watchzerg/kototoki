@@ -31,7 +31,7 @@ covers:
 **对编排器的接口**（`kototoki.translate`）：
 
 - `plan(work_dir, document, name_table, config) -> TranslatePlan`：只读、不写文件。`document` 是 `srt.read_srt` 读出的 `ja.srt`，`name_table` 是该影片 `name-table.json` 的内容（[阶段计划](stage-plan.md)的 `translate_plan` 读出传入）。返回：
-  - `run_dir`：`<work_dir>/translate/srt-<sha12>/q3-translate-v1__s<seed>__n<names_sha12>/`；`relative` 是相对工作目录的 posix 串，即发布记录的 `translate_dir`；
+  - `run_dir`：`<work_dir>/translate/srt-<sha12>/q3-translate-v2__s<seed>__n<names_sha12>/`；`relative` 是相对工作目录的 posix 串，即发布记录的 `translate_dir`；
   - `identity`：`{ja_srt_sha256, recipe_hash, seed, names_sha256}`，阶段计划的 translate 身份由此取得；
   - `needs_model`：零条目文档或 `run.json` 已记 `complete` 时为 False，编排器据此决定是否取 GPU 锁、启动 Strata；
   - `document` 与 `names`（注入行）。
@@ -41,7 +41,7 @@ covers:
   - `untranslated_count`：不出中文的 cue 数，编排器写进 `published.json` 的 `translate_untranslated_cues`、发布日志行与控制台汇总（汇总在翻译完成时计，发布失败的文件也算）；
   - `report`：即 `report.json` 的内容。
   - 基础设施失败用尽重启、Strata 被拒绝或已不可用时抛 `TranslateError`（编排器记为该文件翻译失败）。
-- `RECIPE_HASH`：配方 `q3-translate-v1` 的 hash，进翻译身份，由 `tests/core/test_translate_recipes.py` 的 hash 常量钉住。注入行的内容不进配方 hash，进身份的 `names_sha256`。
+- `RECIPE_HASH`：配方 `q3-translate-v2` 的 hash，进翻译身份，由 `tests/core/test_translate_recipes.py` 的 hash 常量钉住。注入行的内容不进配方 hash，进身份的 `names_sha256`。
 
 各规则的细节见上表子页。
 
@@ -49,7 +49,7 @@ covers:
 
 移植来源与取舍（研究代码已删除，产品实现是唯一权威）：
 
-- `recipes.py`：来自 `archive/2026-11-18-pre-research-restructure:experiments/translation_v3/{qwen,strata}.py`、`names11.product_tables` 与 v9 `wide-context-v1`。Q2 规则写成常量（提示、注入、请求体、校验、配方 hash），与研究侧的逐字节对照只剩批次、窗口与请求体的一条 sha256 钉子（`tests/core/test_translate_recipes.py`），提示文本等其余部分不再有测试钉住。产品自有的按条判定与追问使它另算 hash（`q3-translate-v1`）。Strata 身份常量从 `kototoki.strata` 取。
+- `recipes.py`：来自 `archive/2026-11-18-pre-research-restructure:experiments/translation_v3/{qwen,strata}.py`、`names11.product_tables` 与 v9 `wide-context-v1`。Q2 规则写成常量（提示、注入、请求体、校验、配方 hash），与研究侧的逐字节对照只剩批次、窗口与请求体的一条 sha256 钉子（`tests/core/test_translate_recipes.py`，给定同样的 cue ID 时成立），提示文本等其余部分不再有测试钉住。按条判定与追问、cue key 用解析序号（ADR-0043）是产品自有的，因而另算 hash（`q3-translate-v2`）。Strata 身份常量从 `kototoki.strata` 取。
 - `batching.py`：来自 `translation_v3/batching.py` 与 `data.py`。gap-pack-v2 切包只留 `group_gap=None` 分支；`Scene`／`Cue`（带秒）由 `ja.srt` 构造；`source_key` 是 `srt-<sha12>` 的唯一出处。
 - `resolve.py`：产品自有。节点规则、按条解决与 `report.json`；不导入 `generate`，由其传入请求与日志写入函数。
 - `generate.py`：来自 `translation_v3/strata.py::run_step` 与 `generate.py`。`run_step` 去掉思考分支、改为按条判定（零收下计 `unresolved`）；共享 `Session` 取代研究侧"执行者先启动服务"；按批次追加落盘；同调用内重启 Strata；按 session 记 `cache_state`。

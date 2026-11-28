@@ -131,8 +131,9 @@ def parse_srt(text: str, *, source_sha256: str | None = None, encoding: str = "u
             raise ValueError(f"Cue {ordinal}: empty subtitle text or text line")
         seen.add(index)
         cues.append(SourceCue(
-            # 提示里用的短别名；完整身份是 (source_sha256, cue.id)。
-            id=f"{digest[:8]}-cue-{index}", ordinal=ordinal, index=index,
+            # 文档内 cue ID 即解析序号的字符串形式，直接用作翻译提示里的 key（模型照抄不易出错，kototoki-si6、
+            # ADR-0043）；完整身份是 (source_sha256, cue.id)。
+            id=str(ordinal), ordinal=ordinal, index=index,
             index_text=lines[0], time_line=lines[1], start_ms=start, end_ms=end,
             text=body,
         ))

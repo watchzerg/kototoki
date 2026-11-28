@@ -42,7 +42,7 @@ class Scene:
 
 
 def scene_from_document(document: SourceDocument) -> Scene:
-    """场景 ID 取 `source_key`，cue ID 是 `srt.py` 的 `<sha8>-cue-<n>` 别名，时间与 v3 `translate-srt` 同样取秒。"""
+    """场景 ID 取 `source_key`，cue ID 是 `srt.py` 的文档内序号（`"1"`、`"2"`…），时间与 v3 `translate-srt` 同样取秒。"""
     return Scene(source_key(document.source_sha256),
                  tuple(Cue(cue.id, cue.text, cue.start_ms / 1000, cue.end_ms / 1000) for cue in document.cues))
 

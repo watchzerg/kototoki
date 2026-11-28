@@ -1,4 +1,4 @@
-"""按条解决（产品配方 `q3-translate-v1`，ADR-0029）：一个批次 → 若干节点 → 每条 cue 收下译文或不出中文。
+"""按条解决（产品配方 `q3-translate-v2`，ADR-0029）：一个批次 → 若干节点 → 每条 cue 收下译文或不出中文。
 
 节点是场景内连续的一段待译 cue（`batching.Batch`），初始节点即切包产出的批次。`attempt(node)` 对一个节点最多请求
 两次（seed、seed＋1，见 `generate.run_step`）：

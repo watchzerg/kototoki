@@ -1,10 +1,12 @@
-"""产品翻译配方 `q3-translate-v1`（ADR-0029）：Q3 的提示、专名注入、请求体、回复校验与配方 hash（翻译配方的唯一归属）。
+"""产品翻译配方 `q3-translate-v2`（ADR-0029、ADR-0043）：Q3 的提示、专名注入、请求体、回复校验与配方 hash（翻译配方的唯一归属）。
 
 Q3 的翻译规则即 Q2（ADR-0021「Q3 翻译规则」）：Q1＝`qwen-wide`＋只注入 `confidence: high` 的专名表，模型换成 Strata 上的
 Qwen3.8-Flash-Next IQ3_S、不加参数启动。本模块把这条规则写成产品常量，研究实现只复制、不导入：
 
 - 提示 `qwen-joint-v1`：系统消息是 joint 任务文本（只读上下文之前的部分），用户消息是只读上下文与待译 JSON；
-  文字与 `experiments/translation_v3/qwen.py::messages` 逐字节相同（`tests/core/test_translate_recipes.py` 对照）。
+  提示文字与 `experiments/translation_v3/qwen.py::messages` 相同（`tests/core/test_translate_recipes.py` 钉住）。
+- cue key `srt-ordinal-v1`（ADR-0043）：提示里的 cue ID 是 `ja.srt` 的解析序号（`"1"`、`"2"`…），不再带源文件 hash
+  前缀；研究侧的 `<sha8>-cue-<n>` 前缀有重复片段时模型会稳定抄错（kototoki-si6）。
 - 专名注入 `qwen-name-table-v1`、过滤 `window`：一部影片的 `name-table.json` 里 `confidence: high` 的实体，每个
   `forms[]` 取一行 `{source: ja, translation: zh}`，按 `ja` 去重，跳过 `ja` 或 `zh` 为空的写法（即研究侧
   `names11.product_tables("high")`）；某包只注入日文写法出现在该包可见台词（含只读邻文）里的行。
@@ -26,7 +28,7 @@ from kototoki.artifacts import object_hash, sha256_bytes
 from kototoki.srt import subtitle_text_problem
 from kototoki.strata import MODEL, STRATA_LAUNCH, STRATA_RESOLVED
 
-RECIPE_NAME = "q3-translate-v1"
+RECIPE_NAME = "q3-translate-v2"
 N_PREDICT = 4096
 # Q1 的输入预算（context 16384 − 4096 − 64）：Strata 下超出只记录（`over_q1_budget`），不判失败。
 Q1_CONTEXT = 16384
@@ -67,15 +69,17 @@ NAMES_HEADER = "本作品专名的固定中文译法（日文写法 → 中文�
 NAMES_FILTER = "window"
 NAMES_ROWS = "confidence high; one row per forms[] {source: ja, translation: zh}; dedupe by ja; skip empty"
 REQUEST_SHAPE = "chat-completions+no-grammar+usage-prompt-tokens"
+CUE_KEYS = "srt-ordinal-v1"  # 提示里的 cue ID 取 `srt.py` 的 `cue.id`（解析序号），ADR-0043
 
 # Strata 服务身份（ADR-0021「Q3 服务与运行顺序」）的常量在中间层 `kototoki.strata`（`MODEL`、`STRATA_LAUNCH`、
 # `STRATA_RESOLVED`；Strata 版本不进身份，ADR-0034「Strata 版本」），建表配方取同一组值；产品用 `strata launch --no-tui --model iq3_s` 启动，`strata.probe` 逐项核对。
 
 RECIPE: dict[str, Any] = {
     "schema": "kototoki-translate-recipe-v2",
-    "rule": "Q3 translation rule (ADR-0017, ADR-0021) + per-cue resolution (ADR-0029)",
+    "rule": "Q3 translation rule (ADR-0017, ADR-0021) + per-cue resolution (ADR-0029) + ordinal cue keys (ADR-0043)",
     "packing": {"version": GAP_PACK_VERSION, "target": TARGET, **DP10_CUT_PACK},
     "neighbours": {"version": WIDE_CONTEXT_VERSION, **WIDE_CONTEXT},
+    "cue_keys": CUE_KEYS,
     "prompt": {"version": PROMPT_VERSION, "joint": [JOINT_VERSION, sha256_bytes(JOINT_INSTRUCTION.encode())],
                "system_sha256": sha256_bytes(SYSTEM_TEXT.encode()),
                "user_sha256": sha256_bytes((CONTEXT_HEADER + TARGET_HEADER).encode())},

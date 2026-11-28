@@ -21,12 +21,12 @@ Q1 规则＋上述模型与启动，表由当时产品的 27B 建（`BUILD_RECIP
 
 ## 产品翻译
 
-配方 `q3-translate-v1`，`RECIPE_HASH` `1372b37146babf6817ffeacf4d0019af5eec319dc19cf7d62a1d5f1f7fde577d`（[0029](0029-translate-per-cue-resolution.md)；runtime 去掉 Strata 版本后的值，[0034「身份」](0034-ubuntu-only-platform.md#身份)）。
+配方 `q3-translate-v2`，`RECIPE_HASH` `e51911c4997dcc5df77f6ef730ec1d1afa467a46ce711c0f64b0a95744281162`（[0043「身份」](0043-translate-ordinal-cue-keys.md#身份)；其余规则见 [0029](0029-translate-per-cue-resolution.md)）。
 
-- 请求规则即 Q3 翻译规则，正常包请求体与研究侧逐字节相同（[0029「请求规则」](0029-translate-per-cue-resolution.md#请求规则)）；只注入、不替换，建表必开（[「专名注入」](0029-translate-per-cue-resolution.md#专名注入)）。
+- 请求规则即 Q3 翻译规则（[0029「请求规则」](0029-translate-per-cue-resolution.md#请求规则)）；提示里的 cue key 是 `ja.srt` 解析序号（`"1"`、`"2"`…），除此以外正常包请求体与研究侧逐字节相同（[0043「决定」](0043-translate-ordinal-cue-keys.md#决定)）；只注入、不替换，建表必开（[「专名注入」](0029-translate-per-cue-resolution.md#专名注入)）。
 - 结构失败才换 seed，结构合法即按条收下；只追问未解决的 cue，单条仍失败该 cue 不出中文、只输出日文一行（[「按条收下」](0029-translate-per-cue-resolution.md#按条收下)、[「只追问没解决的 cue」](0029-translate-per-cue-resolution.md#只追问没解决的-cue)、[「不出中文的 cue」](0029-translate-per-cue-resolution.md#不出中文的-cue)）。
 - Strata 由产品启停，names 与 translate 共用一个 session；启动前检查、接入检查、专家区须为 `ram`、失败计数见 [「Strata session」](0029-translate-per-cue-resolution.md#strata-session)；基础设施失败重启、`StrataRefused` 不重试见[「基础设施失败」](0029-translate-per-cue-resolution.md#基础设施失败)。
-- 身份 `{ja_srt_sha256, recipe_hash, seed, names_sha256}`，run 目录 `translate/srt-<sha12>/q3-translate-v1__s<seed>__n<names_sha12>/`；`[translate]` 只有 `seed`（[「配置与产物」](0029-translate-per-cue-resolution.md#配置与产物)）。
+- 身份 `{ja_srt_sha256, recipe_hash, seed, names_sha256}`，run 目录 `translate/srt-<sha12>/q3-translate-v2__s<seed>__n<names_sha12>/`；`[translate]` 只有 `seed`（[「配置与产物」](0029-translate-per-cue-resolution.md#配置与产物)）。
 
 ## 产品建表
 
