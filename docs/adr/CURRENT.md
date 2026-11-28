@@ -47,11 +47,11 @@ ASR 与强制对齐只跑 GPU，不回退 CPU；VAD 可用 CPU 或 GPU，产品�
 
 ### 产品 STT 引擎
 
-`[stt] engine` = `cross`（默认，[0035「默认引擎」](0035-cross-default-native-whisper-features.md#默认引擎)）｜`w0`｜`x0`。`cross` 配方 `cross-w0-x0-whisper-judge-v1`：Whisper 教师强制打分，d > −1.0 取 x0（[0003「产品 STT 引擎」](0003-new-pyannote-baselines.md#产品-stt-引擎)）。产品 w0 的特征用 faster-whisper 自带的 `FeatureExtractor`，不再用 `mel_filters.npz`（[0035「W0 特征」](0035-cross-default-native-whisper-features.md#w0-特征)）。
+`[stt] engine` = `cross`（默认，[0035「默认引擎」](0035-cross-default-native-whisper-features.md#默认引擎)）｜`w0`｜`x0`。`cross` 配方 `cross-w0-x0-whisper-judge-v1`：Whisper 教师强制打分，d > −1.0 取 x0（[0003「产品 STT 引擎」](0003-new-pyannote-baselines.md#产品-stt-引擎)）。产品 w0 的特征用 faster-whisper 自带的 `FeatureExtractor`，不再用 `mel_filters.npz`（[0035「W0 特征」](0035-cross-default-native-whisper-features.md#w0-特征)）。产品 x0 配方 `x0-qwen3-asr-1.7b-duration-cap-v2`：每窗 `max_new_tokens` = `32 + ceil(10 × 秒数)`，X0 `4936621b248a219c0001c2a646a936be88afe934c4cb72d027f5b45d30b51cc3`（[0042](0042-x0-duration-token-cap.md)）。
 
 ## ASR 整窗守卫
 
-只在产品 w0 路径（含 `cross` 的 w0 一路），依次过复读 `repeat-strict`（折叠，仍命中则置空）、语速 > 20 字/秒置空、整窗是已知幻听句置空三条规则；只做后处理，W0 基线身份不变（[0030](0030-asr-window-plausibility-guard.md)）。产品 W0 配方 `w0-faster-whisper-large-v3-fwmel-guard-v3`，W0 `9f2c8ea8dc8f6334b45f6f257e466363acc947d75ad94531aa13bc531c5d09b4`、CROSS `4041dd2496f73aa3e46f17afc2a769c161a94e7d7894a3bc0f48f2d9decb2cf2`（[0035「身份」](0035-cross-default-native-whisper-features.md#身份)）。
+只在产品 w0 路径（含 `cross` 的 w0 一路），依次过复读 `repeat-strict`（折叠，仍命中则置空）、语速 > 20 字/秒置空、整窗是已知幻听句置空三条规则；只做后处理，W0 基线身份不变（[0030](0030-asr-window-plausibility-guard.md)）。产品 W0 配方 `w0-faster-whisper-large-v3-fwmel-guard-v3`，W0 `9f2c8ea8dc8f6334b45f6f257e466363acc947d75ad94531aa13bc531c5d09b4`、CROSS `1b89edf57dbbc50086e6ffd43860898676ddcb9048b37aed64d04074913de0b2`（W0 见 [0035「身份」](0035-cross-default-native-whisper-features.md#身份)，CROSS 见 [0042「身份」](0042-x0-duration-token-cap.md#身份)）。
 
 ## 专名
 

@@ -14,7 +14,8 @@
 ## 长任务与 worktree
 
 - **长任务用 `systemd-run --user` 启动**（ADR-0034「子进程与长任务」）：整批运行与 smoke 可能超过 Claude Code 后台任务的 2 小时上限（到点连进程树被杀，2026-11-12 因此留下陈旧锁）。写法：
-  `systemd-run --user --unit=kototoki-<名字> --same-dir --collect mise run subtitles <目录>`（`--same-dir` 沿用当前目录，`--collect` 失败后也清掉单元）。单元不继承当前 shell 的环境，PATH 取 user manager 的（`systemctl --user show-environment`），`/usr/bin/mise` 在系统 PATH 内，`mise run` 会自行注入 `[tools]` 与 `[env]`；`strata` 来自 `~/.local/bin`（本机 user manager PATH 已含）。
+  `systemd-run --user --unit=kototoki-<名字> --same-dir --collect --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" mise run subtitles <目录>`（`--same-dir` 沿用当前目录，`--collect` 失败后也清掉单元）。
+  - 单元不继承 shell 环境，PATH 取 user manager 的（`systemctl --user show-environment`）：含 `/usr/bin/mise`（`mise run` 自行注入 `[tools]`／`[env]`），**不含** `~/.local/bin` 里的 `strata`，所以要 `--setenv=PATH=...`；漏了会在 names 阶段才报 `failed to execute strata`（2026-11-28 白跑 15.5 h，`kototoki-pym`）。
   - 看进度：产品自己的 `run-*.log`，或 `journalctl --user -u kototoki-<名字> -f`；看状态 `systemctl --user status kototoki-<名字>`。
   - 停止：`systemctl --user stop kototoki-<名字>`，整个 cgroup（编排器、worker、ffmpeg）一起收尾；Strata 服务由 `strata launch` 另起，不在其中，用 `strata launch --status` 核对。
   - 不信任工具的"已停止"，按 [AGENTS.md](../../AGENTS.md#重任务与环境)的做法核实真实进程（`pgrep -f <脚本名>`）；多步编排链每一步幂等（产物已在则跳过、加锁），不另起替代链；要改变后续行为时改被调用的子脚本或入口，不改正在运行的脚本文件。

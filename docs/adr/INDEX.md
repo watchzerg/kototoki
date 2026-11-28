@@ -12,7 +12,7 @@
 
 | 主题 | 现行规则 | ADR |
 | --- | --- | --- |
-| STT 基线、设备与产品 STT 引擎 | W0 为 faster-whisper、X0 为 Qwen-ASR，共用新 Pyannote VAD 与 MMS 日语对齐；ASR 与对齐只跑 GPU；`[stt] engine` 可选 `cross`（默认）、`w0`、`x0`；产品 w0 特征用 faster-whisper 自带计算 | [0003](0003-new-pyannote-baselines.md)、[0035](0035-cross-default-native-whisper-features.md) |
+| STT 基线、设备与产品 STT 引擎 | W0 为 faster-whisper、X0 为 Qwen-ASR，共用新 Pyannote VAD 与 MMS 日语对齐；ASR 与对齐只跑 GPU；`[stt] engine` 可选 `cross`（默认）、`w0`、`x0`；产品 w0 特征用 faster-whisper 自带计算；产品 x0 生成上限随窗口时长 | [0003](0003-new-pyannote-baselines.md)、[0035](0035-cross-default-native-whisper-features.md)、[0042](0042-x0-duration-token-cap.md) |
 | ASR 整窗守卫 | 产品 w0 路径解码后依次过复读折叠、语速 > 20 字/秒、已知幻听句三条规则；W0 基线身份不变 | [0030](0030-asr-window-plausibility-guard.md) |
 | 产品架构、输入与发布 | 阶段 × 整批、每阶段一个子进程，配置驱动，按身份与配方 hash 续跑；音频也是输入；工作目录在 `work_dir`；只把 `ja-zh.srt` 发布到源文件旁，已存在即跳过 | [0007](0007-bilingual-subtitle-pipeline-architecture.md) |
 | 内嵌日文字幕 | 有可用日文文本字幕轨时跳过 STT，从 `names` 起走原链 | [0024](0024-embedded-japanese-subtitles.md) |
@@ -32,7 +32,7 @@
 
 日期是采纳日；带链接的是现存 ADR，纯文本编号已并入括号里的 ADR。
 
-- **STT 基线**：0001（10-04，W0 旧 Pyannote、X0 fixed30）→ 0002（10-05，X0 `cut-merge`）→ 0003（10-05，两路统一新 Pyannote）→ 0007（10-13，进产品，VAD 固定 `cuda:0`）→ 0012（10-19，可选引擎 `cross`）→ [0035](0035-cross-default-native-whisper-features.md)（11-20，默认 `cross`，W0 特征改用 faster-whisper 自带计算）。现行见 [0003](0003-new-pyannote-baselines.md)、[0035](0035-cross-default-native-whisper-features.md)。
+- **STT 基线**：0001（10-04，W0 旧 Pyannote、X0 fixed30）→ 0002（10-05，X0 `cut-merge`）→ 0003（10-05，两路统一新 Pyannote）→ 0007（10-13，进产品，VAD 固定 `cuda:0`）→ 0012（10-19，可选引擎 `cross`）→ [0035](0035-cross-default-native-whisper-features.md)（11-20，默认 `cross`，W0 特征改用 faster-whisper 自带计算）→ [0042](0042-x0-duration-token-cap.md)（11-29，x0 生成上限随窗口时长）。现行见 [0003](0003-new-pyannote-baselines.md)、[0035](0035-cross-default-native-whisper-features.md)、[0042](0042-x0-duration-token-cap.md)。
 - **ASR 整窗守卫**：0023（11-10 采纳、11-11 实现，复读守卫，`guard-v2`）→ 0030（11-18，加语速与幻听句，`guard-v3`）。现行见 [0030](0030-asr-window-plausibility-guard.md)。
 - **翻译模型与流程（H0）**：0004（10-06，Q3_K_M greedy）→ 0005（10-07，APEX-I-Compact，`official30b-cached-v1`）→ 0006（10-11，`b10-joint`）→ 0009／0010（10-17，`dp6-grp` → `dp10-cut`）→ 0015（10-21，命名 H0）→ 0018（11-08，退出基线）→ 0019（11-08，退出产品）。历史身份见 [0021](0021-q3-strata-names-baseline.md)。
 - **Q 线基线**：0015（10-21，Q0 `qwen-wide`）→ 0016（11-08，Q1 只注入 high）→ 0017（11-08，Q2 Strata 默认启动）→ 0018（11-08，Q2 唯一基线）→ 0021（11-09，Q3 Strata 建表）。现行见 [0021](0021-q3-strata-names-baseline.md)。
@@ -59,7 +59,7 @@
 | [0030](0030-asr-window-plausibility-guard.md) | ASR 整窗守卫（`guard-v3`） | 有效；产品 W0 配方身份由 0035 替代（并入 0023） |
 | [0031](0031-research-layout-and-lightweight-records.md) | 研究按轮次放进 `research/`，记录精简，冻结靠 git | 有效；R7 的 `.scratch/` 票据部分由 0037 替代，R1 等处的路径由 0038 替代，R8 的脚本检查由 0039 替代 |
 | [0033](0033-ffmpeg-branch-lock.md) | 资产清单与安装，ffmpeg 只锁维护分支 | 被 0034 替代（并入 0032） |
-| [0035](0035-cross-default-native-whisper-features.md) | 默认 STT 引擎 `cross`，W0 特征用 faster-whisper 自带计算 | 有效 |
+| [0035](0035-cross-default-native-whisper-features.md) | 默认 STT 引擎 `cross`，W0 特征用 faster-whisper 自带计算 | 有效；X0 与 CROSS hash 由 0042 替代 |
 | [0034](0034-ubuntu-only-platform.md) | 只面向 Ubuntu，工具链与外部前置按 Linux 原生做法重定 | 有效，尚未实现；替代 0033 全文、0029 与 0021 的 Strata 版本条款；Python 版本由 0036 替代，just 与 `mise trust` 条款由 0040、0041 替代 |
 | [0036](0036-python-3-14.md) | Python 锚点由 3.13 改为 3.14 | 有效 |
 | [0037](0037-beads-issue-tracker.md) | 产品侧计划与票据改用 Beads | 有效；第 4 点的研究路径由 0038 替代 |
@@ -67,8 +67,9 @@
 | [0039](0039-setup-project-docs-check.md) | 文档检查改用 setup-project 自带的 `check_docs.py` | 有效 |
 | [0040](0040-project-mise-pins-uv-only.md) | 项目 `mise.toml` 只钉 uv，不再钉 just | 被 0041 替代 |
 | [0041](0041-mise-tasks-and-env.md) | 由 mise 统一管理工具、环境变量与 task，移除 just | 有效 |
+| [0042](0042-x0-duration-token-cap.md) | 产品 x0 的 `max_new_tokens` 改为 `32 + ceil(10 × 秒数)` | 有效 |
 
-新 ADR 编号从 0042 起。
+新 ADR 编号从 0043 起。
 
 ## 记录新决定
 
@@ -85,6 +86,8 @@
 ## 更新记录
 
 "当前有效决定"表的改动日志，新的一行加在最前。
+
+- 2026-11-29：ADR-0042 产品 x0 生成上限由固定 4096 改为随窗口时长（`x0-qwen3-asr-1.7b-duration-cap-v2`），X0 与 CROSS hash 随之改变。
 
 - 2026-11-24：ADR-0041 由 mise 统一管理工具（含 `mise.lock`）、环境变量与 task，移除 just；"平台、工具链与外部前置"行同步。
 - 2026-11-22：ADR-0040 项目 `mise.toml` 只钉 uv，just 改由全局 mise 提供；"平台、工具链与外部前置"行同步。

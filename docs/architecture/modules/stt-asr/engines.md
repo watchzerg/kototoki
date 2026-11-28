@@ -18,9 +18,10 @@ covers:
 
 参数取自 `recipes.X0`：
 
-- CUDA BF16、SDPA，加载后整体 `.to("cuda:0")`；原生 `AutoProcessor.apply_transcription_request`（强制日语、16 kHz、不补到 30 s）、greedy、`max_new_tokens` 4096、batch 1、逐窗独立无前文。
+- CUDA BF16、SDPA，加载后整体 `.to("cuda:0")`；原生 `AutoProcessor.apply_transcription_request`（强制日语、16 kHz、不补到 30 s）、greedy、每窗 `max_new_tokens` = `32 + ceil(10 × 秒数)`（`token_limit()`，30 s 窗口为 332，ADR-0042）、batch 1、逐窗独立无前文。
 - CUDA 不可用、参数或输入张量不在 CUDA 上即失败。
-- 触顶（生成 token 数达到 4096）的窗口：段内保留截断文字、trace 照常记录，并以原因 `token_limit_reached: generated <n> tokens` 作为失败窗口返回；壳经 `protocol.fail_window` 把该窗 `text` 置空、截断文字移入 `failed_windows`，不进对齐、cue 与翻译（[失败收敛](../../collaborations/failure-convergence.md)）。
+- 每 25 窗记一行 INFO 进度（`[asr] x0 window <i>/<n>, <k> failed, elapsed <s>s`），不含窗口文字。
+- 触顶（生成 token 数达到本窗上限）的窗口：段内保留截断文字、trace 照常记录，并以原因 `token_limit_reached: generated <n> tokens` 作为失败窗口返回；壳经 `protocol.fail_window` 把该窗 `text` 置空、截断文字移入 `failed_windows`，不进对齐、cue 与翻译（[失败收敛](../../collaborations/failure-convergence.md)）。
 - 单窗生成抛 `RuntimeError` 的处理同 w0（同样支持可选 `on_error` 回调）；`token_limit_reached` 无异常对象，由壳记单行 `WARNING`。段结构与 w0 相同，`avg_logprob` 为 `null`。
 
 ## 代码与验证入口

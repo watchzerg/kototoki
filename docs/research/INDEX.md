@@ -89,3 +89,4 @@
 | 记录 | 说明 |
 | --- | --- |
 | [2026-11-12](runs/2026-11-12-first-full-batch.md) | 首次整批运行 |
+| [2026-11-28](runs/2026-11-28-retry-failed.md) | 重跑首批的问题文件，验证 batch-run-fixes |

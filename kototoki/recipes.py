@@ -155,7 +155,8 @@ W0: dict[str, Any] = {
 # --- ASR x0（来源 experiments/x0_demo/asr.py、experiments/qwen/run_qwen.py；X0 契约） ------------------------
 
 X0: dict[str, Any] = {
-    "id": "x0-qwen3-asr-1.7b-v1",
+    "id": "x0-qwen3-asr-1.7b-duration-cap-v2",
+    "baseline": "x0-qwen3-asr-1.7b-v1",
     "model_id": "Qwen/Qwen3-ASR-1.7B-hf",
     "model_revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
     "device": "cuda:0",
@@ -163,7 +164,10 @@ X0: dict[str, Any] = {
     "attn_implementation": "sdpa",
     "language": "ja",
     "processor": "native AutoProcessor.apply_transcription_request, sampling_rate 16000, no padding to 30 s",
-    "generate": {"max_new_tokens": 4096, "do_sample": False},
+    # 生成上限随窗口时长（ADR-0042）：复读窗口提早截断；正常窗口实测最多约 5.8 token/s、170 token
+    "generate": {"max_new_tokens": {"base": 32, "per_second": 10,
+                                    "rule": "base + ceil(per_second * window samples / 16000)"},
+                 "do_sample": False},
     "batch_size": 1,
     "previous_text_conditioning": False,
     "token_limit": "window reaching max_new_tokens is emptied and recorded in failed_windows",

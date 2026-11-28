@@ -24,7 +24,7 @@ from tests.core.test_stt_workers import MODELS, FakeAligner, WorkerTestCase
 
 FAKE = ("torch", "transformers")
 TARGET = "kototoki.asr_qwen"
-LIMIT = recipes.X0["generate"]["max_new_tokens"]
+LIMIT = 42  # 1 s 窗口：base 32 + ceil(10 token/s × 1 s)
 PROMPT_TOKENS = 3
 
 
@@ -157,6 +157,13 @@ class TranscribeTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.audio = np.zeros(48000, dtype=np.float32)
         self.chunks = [window(0, 16000), window(16000, 32000), window(32000, 48000)]
+
+    def test_token_limit_scales_with_window_duration(self):
+        self.assertEqual(recipes.X0["generate"]["max_new_tokens"]["base"], 32)
+        self.assertEqual([self.module.token_limit(n) for n in (1, 16000, 480000)], [33, LIMIT, 332])
+        asr = fake_qwen(self.module, [("あ", 2), ("い", 2)])
+        asr.transcribe(np.zeros(16000 * 31, dtype=np.float32), [window(0, 16000), window(16000, 496000)])
+        self.assertEqual(asr._model.calls, [(LIMIT, False), (332, False)])
 
     def test_token_limit_window_keeps_truncated_text_for_the_shell_to_empty(self):
         asr = fake_qwen(self.module, [("あ", 2), ("ああああ", LIMIT), ("う", 4)])

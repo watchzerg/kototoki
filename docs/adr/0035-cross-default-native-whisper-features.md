@@ -1,6 +1,6 @@
 # ADR-0035：产品默认 STT 引擎改为 `cross`，W0 特征改用 faster-whisper 自带的计算
 
-状态：已接受，2026-11-20（用户裁定）；代码已实现，Linux 上的真实模型尚未运行。
+状态：已接受，2026-11-20（用户裁定）；代码已实现，Linux 上的真实模型尚未运行。「身份」中的 X0 与 CROSS hash 自 2026-11-29 起由 ADR-0042 替代。
 替代关系：
 - 取代 [ADR-0003](0003-new-pyannote-baselines.md)「产品 STT 引擎」第 1 点中的"默认 `w0`"与"改默认须先在全新隔离材料上确认"；
 - 取代 [ADR-0030](0030-asr-window-plausibility-guard.md)「身份」中的产品 W0 配方 id 与 hash（守卫规则本身不变）。

@@ -27,7 +27,7 @@ worker 壳的共用规则（jobs、模型核对、身份、写产物、失败分
 **`asr.json`**（三种引擎同构）：`schema_version`、`engine`、`offset_s`、`input`、`chunks`（照抄 `vad.json`）、`original_segments`（与窗口一一对应：`text`、秒与整数样本、`avg_logprob`）、`asr_traces`、`failed_windows`、保留文本 `text`、`metadata`、`stages`。
 
 - `asr_traces` 是引擎自有的诊断：w0 为 tokens、prompt、解码参数、特征 SHA256，被整窗守卫改动或因无法规范化跳过的窗口另有 `guard`。
-- x0 为 tokens、`generated_tokens`、`token_limit_reached`、原始输出、检测语言、输入设备与形状证据、PCM SHA256 与逐窗耗时。
+- x0 为 tokens、`generated_tokens`、本窗上限 `max_new_tokens`、`token_limit_reached`、原始输出、检测语言、输入设备与形状证据、PCM SHA256 与逐窗耗时。
 - 解码抛 `RuntimeError` 的失败窗口 trace 为 `null`。
 
 各引擎的行为规格见上表子页。
