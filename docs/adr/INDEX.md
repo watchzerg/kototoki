@@ -86,9 +86,9 @@
 
 ## 更新记录
 
-- 2026-11-29：ADR-0043 翻译提示的 cue key 改为 `ja.srt` 解析序号，产品翻译配方 `q3-translate-v2`（`kototoki-si6`）。
 "当前有效决定"表的改动日志，新的一行加在最前。
 
+- 2026-11-29：ADR-0043 翻译提示的 cue key 改为 `ja.srt` 解析序号，产品翻译配方 `q3-translate-v2`（`kototoki-si6`）。
 - 2026-11-29：ADR-0042 产品 x0 生成上限由固定 4096 改为随窗口时长（`x0-qwen3-asr-1.7b-duration-cap-v2`），X0 与 CROSS hash 随之改变。
 
 - 2026-11-24：ADR-0041 由 mise 统一管理工具（含 `mise.lock`）、环境变量与 task，移除 just；"平台、工具链与外部前置"行同步。
