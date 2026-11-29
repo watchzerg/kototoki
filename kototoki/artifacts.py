@@ -104,10 +104,14 @@ def object_hash(value: Any) -> str:
 
 
 def atomic_write_text(path: Path, text: str) -> None:
-    """写同目录临时文件并 fsync，再原子替换目标；UTF-8 无 BOM、LF；失败时删除临时文件。"""
+    """写同目录临时文件并 fsync，再原子替换目标；UTF-8 无 BOM、LF；失败时删除临时文件。
+
+    临时名只用 pid 与线程 id、不含目标名：目标名接近 255 字节上限时（日文文件名每字 3 字节）
+    加后缀会超限。同一线程同一时刻只写一个文件，名字不会冲突。
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temporary = path.with_name(f".{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         with temporary.open("w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)

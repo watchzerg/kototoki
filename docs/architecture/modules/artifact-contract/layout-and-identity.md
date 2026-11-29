@@ -56,11 +56,11 @@ covers:
 
 ### 原子写
 
-`atomic_write_text`／`atomic_write_json` 写同目录临时文件、fsync 后 `os.replace`（临时文件名带 pid 与线程 id）；失败时删除临时文件，目标保持原样。文本一律 UTF-8 无 BOM、LF。
+`atomic_write_text`／`atomic_write_json` 写同目录临时文件、fsync 后 `os.replace`（临时文件名只由 pid 与线程 id 组成、不含目标名，避免长文件名加后缀后超过 ext4 的 255 字节上限）；失败时删除临时文件，目标保持原样。文本一律 UTF-8 无 BOM、LF。
 
 ## 代码与验证入口
 
 - 代码：`kototoki/artifacts.py`。
-- `tests/core/test_artifacts.py`：`work_id` 为含扩展名相对路径的 SHA12、最终字幕路径在源文件旁并镜像子目录、不同输入目录得到不同工作根；视频身份忽略位置而随大小、mtime 与 probe 变化；`is_current` 匹配、失效与损坏产物 `WARNING`；`write_artifact` 覆盖 `INFO` 审计；失败记录列出已有阶段产物；模型哈希缓存命中则不重算，损坏则重建；原子写失败时目标不变且无临时文件。
+- `tests/core/test_artifacts.py`：`work_id` 为含扩展名相对路径的 SHA12、最终字幕路径在源文件旁并镜像子目录、不同输入目录得到不同工作根；视频身份忽略位置而随大小、mtime 与 probe 变化；`is_current` 匹配、失效与损坏产物 `WARNING`；`write_artifact` 覆盖 `INFO` 审计；失败记录列出已有阶段产物；模型哈希缓存命中则不重算，损坏则重建；原子写失败时目标不变且无临时文件，目标名接近 255 字节上限时仍能写入。
 - 测试精简（2026-11-22）后不再有测试覆盖：
   - 产物：`register` 写索引与幂等、越界路径与短 id 碰撞的拒绝、`input_key` 的构成、`record_input`、`derived_identity` 要求摘要、原地替换、损坏或外来产物不当前、`offset_s` 强制、交叉审计产物在阶段链外、内嵌与 names 产物在失败记录里、模型哈希的 size／mtime 重算与期望值核对、`published.json` 仅审计内容与摘要必填、UTF-8 无 BOM 与 LF。

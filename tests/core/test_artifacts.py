@@ -166,6 +166,13 @@ class AtomicWriteTests(TempCase):
         self.assertEqual(a.read_json(target), {"v": 1})
         self.assertEqual([p.name for p in self.root.iterdir()], ["out.json"])
 
+    def test_target_name_near_filesystem_limit_still_writes(self) -> None:
+        # 日文每字 3 字节：目标名 250 字节，ext4 上限 255 字节；临时名不得随目标名变长
+        target = self.root / ("あ" * 80 + ".ja-zh.srt")
+        self.assertLessEqual(len(target.name.encode()), 255)
+        a.atomic_write_text(target, "x\n")
+        self.assertEqual(target.read_text(encoding="utf-8"), "x\n")
+
 
 if __name__ == "__main__":
     unittest.main()
