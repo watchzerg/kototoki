@@ -144,6 +144,21 @@ class TimelineTests(MediaFfmpegCase):
         self.assertTime(second / RATE + extract.offset_s, 1.5)
         self.assertTime(onset / RATE + extract.offset_s, 0.5)
 
+    def test_aac_in_mp4_goes_through_mpegts_and_keeps_the_timeline(self) -> None:
+        # AAC 经 MPEG-TS 转封装解码：编码器预滚（priming）与音轨起点都要对回原容器，晚开始和从 0 开始两种
+        src = tone_src(dur=2.5, bursts=[(0.0, 0.2), (1.0, 1.2)])
+        for delay in (0.5, 0.0):
+            with self.subTest(delay=delay):
+                path = self.make_clip(f"aac-{delay}.mp4", 3.0, [Audio(src, itsoffset=delay)], codec="aac")
+                probe, extract = self.extract_clip(path)
+                self.assertTrue(media.remuxed(probe.audio))
+                log = extract.log.read_text(encoding="utf-8")
+                self.assertIn("-f mpegts pipe:1 |", log)
+                _, _, samples = read_wav(extract.wav)
+                onset = first_onset(samples)
+                self.assertTime(onset / RATE, delay)
+                self.assertTime(first_onset(samples, start=onset + RATE // 2) / RATE, delay + 1.0)
+
 
 class DownmixTests(MediaFfmpegCase):
     def test_full_scale_5_1_does_not_clip(self) -> None:

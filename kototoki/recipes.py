@@ -38,8 +38,16 @@ LAYOUT_BY_CHANNELS = {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}
 LANGUAGE_ALIASES = {"ja": "jpn", "jp": "jpn", "jpn": "jpn"}
 
 MEDIA: dict[str, Any] = {
-    "id": "media-pcm16k-v2",
+    "id": "media-pcm16k-v3",
     "decode": "from the video container by absolute stream index",
+    # AAC 先转封装再解码（v3，kototoki-29z）：MP4 等容器里的 AAC 只在开头声明一次声道配置，中途一个坏包
+    # （错误的 program config element）会把解码器卡在错的配置上、此后整段输出全零；MPEG-TS 里每帧带 ADTS 头，
+    # 解码器逐帧按头重置。TS 输入的时间零点另行对回原容器：itsoffset = 所选音轨首包 pts − 容器 start_time。
+    "remux": {
+        "codecs": ["aac"],
+        "command": "-map 0:<index> -c:a copy -f mpegts pipe:1",
+        "input": "-itsoffset <first audio packet pts - format start_time> -f mpegts -i pipe:0",
+    },
     # 采样率标错纠正（v2，batch-run-fixes 02）：AAC 头声明的采样率与容器时间戳不符时，按真实值解码。
     # 只在探测阶段看元数据（nb_frames × 1024 ÷ 流时长），只认这两对；纠正滤镜放在 timeline_filter 前，
     # asetrate 会按比例改写时间戳，asetpts 把它拉回容器时间，async 对齐因而照常工作。
@@ -49,8 +57,9 @@ MEDIA: dict[str, Any] = {
         "relative_tolerance": 0.01,                  # |实测 ÷ 真实值 − 1| 不超过此值即命中
         "filter": "asetrate={true},asetpts=PTS*{true}/{declared}",
     },
-    # 起始静音补齐、间隙补零，sample 0 即视频 0 秒；offset_s 恒为 0
-    "timeline_filter": "aresample=async=1:first_pts=0",
+    # 起始静音补齐、间隙补零，sample 0 即视频 0 秒；offset_s 恒为 0。min_hard_comp 默认 0.1 s：单个坏包
+    # 丢掉的 21 ms 不补，最多积到 0.1 s 才补；v3 降到 10 ms，坏包处逐个补齐（kototoki-29z）。
+    "timeline_filter": "aresample=async=1:min_hard_comp=0.01:first_pts=0",
     "pan": PAN,
     "layout_by_channels": LAYOUT_BY_CHANNELS,
     # 音轨选择（media.select_audio）：所选音轨决定派生 WAV，规则因而进 hash

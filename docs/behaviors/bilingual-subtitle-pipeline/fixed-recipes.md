@@ -6,7 +6,7 @@
 
 | 阶段 | 固定选择 | 依据 |
 | --- | --- | --- |
-| 音频分离 | 模型输入直接从输入容器按绝对流索引解码，带时间戳对齐（WAV 的 sample 0 即输入 0 秒，`offset_s` 恒为 0）、按声道布局下混单声道、重采样 16 kHz、PCM16 WAV；不流复制原始音轨（[不流复制原始音轨][no-copy]） | 两套 demo 与整片证据的输入身份是 16 kHz 单声道 PCM16；时间戳以输入容器为准，见[时间轴与下混][timeline]；[ADR-0007](../../adr/0007-bilingual-subtitle-pipeline-architecture.md) |
+| 音频分离 | 模型输入直接从输入容器按绝对流索引解码（AAC 音轨先流复制成 MPEG-TS 再解码，坏包不会让后段变成静音；解码出连续 5 分钟以上的数字静音判该文件 extract 失败，[ADR-0044](../../adr/0044-aac-mpegts-remux-decode.md)），带时间戳对齐（WAV 的 sample 0 即输入 0 秒，`offset_s` 恒为 0）、按声道布局下混单声道、重采样 16 kHz、PCM16 WAV；不流复制原始音轨（[不流复制原始音轨][no-copy]） | 两套 demo 与整片证据的输入身份是 16 kHz 单声道 PCM16；时间戳以输入容器为准，见[时间轴与下混][timeline]；[ADR-0007](../../adr/0007-bilingual-subtitle-pipeline-architecture.md) |
 | VAD 与分窗 | Pyannote `segmentation-3.0`（revision `e66f3d3b…`），powerset 原生检测，onset／offset 0.5，`source-span-merge-v1`：≤30 s、整数样本坐标、保留块内间隙 | [ADR-0003](../../adr/0003-new-pyannote-baselines.md) |
 | ASR `w0` | faster-whisper large-v3（CT2 FP16），固定日语，beam 5，batch 1，逐窗独立、无前文、无时间戳 token，faster-whisper 自带的特征计算（ADR-0035）；解码之后过整窗守卫（复读 `repeat-strict`、语速、已知幻听句，[失败收敛][fail]），产品配方 id `w0-faster-whisper-large-v3-fwmel-guard-v3` | [W0 契约](../../research/2026-10-stt-demo-w0-x0.md)、[ADR-0030](../../adr/0030-asr-window-plausibility-guard.md)、[ADR-0035](../../adr/0035-cross-default-native-whisper-features.md) |
 | ASR `x0` | Qwen3-ASR-1.7B-hf，CUDA BF16、SDPA、greedy、每窗 `max_new_tokens` = `32 + ceil(10 × 秒数)`，原生 processor | [X0 契约](../../research/2026-10-stt-demo-w0-x0.md)、[ADR-0042](../../adr/0042-x0-duration-token-cap.md) |

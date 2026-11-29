@@ -37,7 +37,7 @@ probe ──► 抽轨＋清洗（CPU，写 ja.srt 与 ja-embedded.json）──
 
 ### 时间轴与下混
 
-- **时间零点只在媒体模块定义**：模型输入直接从输入容器解码（容器带时间戳，裸码流不带），`aresample=async=1:first_pts=0` 补齐起始静音（AAC 声明采样率与容器时间戳不符时先按真实采样率纠正，规则见[配置、配方与媒体提取][media]），WAV 的 sample 0 即输入 0 秒，因此 `offset_s` 恒为 0；音轨 `start_time` 只进 `probe.json` 作诊断，下游阶段只传 `offset_s = 0`。
+- **时间零点只在媒体模块定义**：模型输入直接从输入容器解码（容器带时间戳，裸码流不带；AAC 音轨经 MPEG-TS 转封装，零点用 `-itsoffset` 对回原容器，ADR-0044），`aresample=async=1:min_hard_comp=0.01:first_pts=0` 补齐起始静音（AAC 声明采样率与容器时间戳不符时先按真实采样率纠正，规则见[配置、配方与媒体提取][media]），WAV 的 sample 0 即输入 0 秒，因此 `offset_s` 恒为 0；音轨 `start_time` 只进 `probe.json` 作诊断，下游阶段只传 `offset_s = 0`。
 - 时长校验、按声道布局的 `pan` 常量（进 `MEDIA` 配方 hash、禁止削波）与重采样器（ffmpeg 默认 swr）见[配置、配方与媒体提取][media]；swr／soxr 的频谱对比与改回 swr 的经过见历史记录（`archive/2026-11-18-pre-research-restructure:docs/research/2026-11-11-bilingual-pipeline-spec-history.md`）。
 
 ## 调度模型：CPU 流水线 + GPU 分阶段批处理

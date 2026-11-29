@@ -2,8 +2,11 @@
 
 输入可以是视频或音频（ADR-0007「输入范围」）：除封面图外没有视频流即为音频，时长校验改对所选音轨的时长。
 
-本模块是唯一定义时间轴零点的地方：派生 WAV 用 `aresample=async=1:first_pts=0` 补齐起始静音与
-中途间隙，sample 0 即视频 0 秒，`offset_s` 恒为 0；音轨与容器的 `start_time` 只作诊断。
+本模块是唯一定义时间轴零点的地方：派生 WAV 用 `recipes.MEDIA["timeline_filter"]`（`aresample=async=1`）补齐
+起始静音与中途间隙，sample 0 即视频 0 秒，`offset_s` 恒为 0。AAC 音轨先流复制成 MPEG-TS 再经管道解码（坏包不会把
+解码器卡在静音里，`recipes.MEDIA["remux"]`），TS 输入的零点用 `-itsoffset` 对回原容器。
+
+解码出的数字静音（样本恰为 0）连续超过 `MAX_DIGITAL_SILENCE_S` 判 extract 失败：解码器卡死的兜底。
 
 内嵌日文字幕（ADR-0024）：`select_subtitle` 按 `recipes.EMBEDDED` 选可用的文本字幕轨，`extract_subtitle` 让
 ffmpeg 把它转成 SRT 文本返回；是否采用、清洗与落盘归编排。字幕时间与派生 WAV 一样以 ffmpeg 的输入零点为准。
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -26,8 +30,11 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import tempfile
 from typing import IO, Any
 import wave
+
+import numpy as np
 
 from kototoki import recipes
 from kototoki.artifacts import AUDIO_16K, EXTRACT_LOG
@@ -50,6 +57,9 @@ LOG_HEAD_TAIL = 100                     # error／warning 行与 swr 补偿行�
 DIAGNOSTIC_MESSAGES = 20                # `diagnostics.messages` 收录的 error／warning 类型数
 MAX_OVERLONG_RATIO = 1.5                # 视频输入解码时长超过参照的这么多倍判失败（只判失败、不改 PCM，不进 `MEDIA`）
 DECODE_LOG_CACHE = 50_000               # 只计数的 verbose 行按原文缓存的条目上限
+# 连续数字静音超过这么多秒判 extract 失败（只判失败、不改 PCM，不进 `MEDIA`）。11-28 批 11 个正常文件最长 50 s；
+# 解码器卡死时是整片（kototoki-29z）。
+MAX_DIGITAL_SILENCE_S = 300.0
 _SEXAGESIMAL = re.compile(r"(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)")
 
 
@@ -328,20 +338,51 @@ def derive_filter(track: AudioTrack) -> str:
     return ",".join((*correction, media["timeline_filter"], pan_filter(track), media["resample_filter"]))
 
 
-def derive_command(ffmpeg: Path, video: Path, track: AudioTrack, output: Path) -> list[str]:
+def remuxed(track: AudioTrack) -> bool:
+    """该音轨是否先流复制成 MPEG-TS 再解码（`recipes.MEDIA["remux"]`）。"""
+    return track.codec_name in recipes.MEDIA["remux"]["codecs"]
+
+
+def remux_command(ffmpeg: Path, video: Path, track: AudioTrack) -> list[str]:
+    """把所选音轨原样流复制成 MPEG-TS 写到 stdout（AAC 由 TS 封装器补上逐帧 ADTS 头）。"""
+    return [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(video),
+            "-map", f"0:{track.index}", "-c:a", "copy", "-f", "mpegts", "pipe:1"]
+
+
+def first_packet_command(ffprobe: Path, video: Path, index: int) -> list[str]:
+    return [str(ffprobe), "-hide_banner", "-v", "error", "-print_format", "json", "-select_streams", str(index),
+            "-show_entries", "packet=pts_time", "-read_intervals", "%+#1", str(video)]
+
+
+def parse_first_pts(ffprobe: dict[str, Any]) -> float:
+    """首包 pts（秒）；没有包或 pts 未知报 `MediaError`。"""
+    packets = ffprobe.get("packets") or []
+    pts = _float(packets[0].get("pts_time")) if packets else None
+    if pts is None:
+        raise MediaError("Cannot read the first audio packet timestamp for the MPEG-TS remux")
+    return pts
+
+
+def derive_command(ffmpeg: Path, video: Path, track: AudioTrack, output: Path,
+                   remux_offset_s: float | None = None) -> list[str]:
+    """解码命令；`remux_offset_s` 非 None 时输入是 stdin 上的 MPEG-TS（流索引 0），时间戳平移该秒数，使 TS 首包
+    落在它在原容器里相对 ffmpeg 输入零点的位置。"""
     media = recipes.MEDIA
-    return [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "level+verbose", "-y", "-i", str(video),
-            "-map", f"0:{track.index}", "-vn", "-sn", "-dn", "-af", derive_filter(track),
+    source = (["-i", str(video), "-map", f"0:{track.index}"] if remux_offset_s is None else
+              ["-itsoffset", f"{remux_offset_s:.6f}", "-f", "mpegts", "-i", "pipe:0", "-map", "0:0"])
+    return [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "level+verbose", "-y", *source,
+            "-vn", "-sn", "-dn", "-af", derive_filter(track),
             "-c:a", media["codec"], *media["output_flags"], str(output)]
 
 
 def parse_compensation(log: str, swr_samples: tuple[int, int], track: AudioTrack,
-                       decoded_s: float) -> dict[str, Any]:
+                       decoded_s: float, input_index: int) -> dict[str, Any]:
     """补偿统计（只作诊断）：swr 报告的（补入, 丢弃）样本数（`digest_decode_log` 边读边累加；输入采样率，
     含起始静音补齐，不完整），以及按 `log` 里 ffmpeg 结束统计算出的净补偿秒数（派生时长 − 解码出的输入时长，
-    正为补入、负为丢弃）。采样率标错已纠正时，输入时长按纠正后的采样率算。"""
+    正为补入、负为丢弃）。采样率标错已纠正时，输入时长按纠正后的采样率算。`input_index` 是解码命令里该音轨的
+    输入流索引（经 TS 转封装时为 0）。"""
     input_samples = next((int(samples) for index, samples in _INPUT_SAMPLES.findall(log)
-                          if int(index) == track.index), None)
+                          if int(index) == input_index), None)
     rate = track.corrected_sample_rate or track.sample_rate
     net = None
     if input_samples is not None and rate:
@@ -374,11 +415,11 @@ class _HeadTail:
 
 
 def digest_decode_log(lines: Iterable[str], out: IO[str],
-                      track: AudioTrack) -> tuple[str, tuple[int, int], dict[str, Any]]:
+                      input_index: int) -> tuple[str, tuple[int, int], dict[str, Any]]:
     """边读 `-loglevel level+verbose` 的 stderr 边写精简日志到 `out`；返回原样保留的行（含结束统计，供
     `parse_compensation`）、swr 报告的（补入, 丢弃）样本数之和与诊断统计。规则见模块页"解码日志"：info 行、
     无上下文行、`in#`／`out#` 行原样保留；error／warning 行与 swr 补偿行各留前后 100 条；其余 verbose 行只计数；
-    末尾附消息类型计数表。"""
+    末尾附消息类型计数表。`input_index` 是解码命令里所选音轨的输入流索引（取其 `decode_errors`）。"""
     kept: list[str] = []
     types: Counter[tuple[str, str]] = Counter()
     examples: dict[tuple[str, str], str] = {}
@@ -454,7 +495,7 @@ def digest_decode_log(lines: Iterable[str], out: IO[str],
         out.write(f"{count:>10}  [{level}] {pattern}\n            e.g. {examples[level, pattern]}\n")
     text = "\n".join(kept)
     decode_errors = next((int(errors) for index, errors in _DECODE_ERRORS.findall(text)
-                          if int(index) == track.index), None)
+                          if int(index) == input_index), None)
     messages = [{"level": level, "count": count, "pattern": pattern, "example": examples[level, pattern]}
                 for (level, pattern), count in ranked if level in ERROR_LEVELS or level == "warning"]
     return text, (swr_added, swr_dropped), {"levels": dict(sorted(levels.items())), "decode_errors": decode_errors,
@@ -528,29 +569,53 @@ def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
                           errors="replace", check=False)
 
 
-def _run_decode(command: list[str], log_path: Path,
-                track: AudioTrack) -> tuple[int, str, tuple[int, int], dict[str, Any], bool]:
-    """运行解码命令，stderr 流式经 `digest_decode_log` 写进同目录临时文件再原子替换 `log_path`；
-    返回 `(退出码, kept, swr_samples, diagnostics, log_overwritten)`。替换前异常退出时清理临时文件，不破坏旧日志。
-    """
+def _run_decode(command: list[str], log_path: Path, input_index: int, remux: list[str] | None = None,
+                ) -> tuple[int, int, str, tuple[int, int], dict[str, Any], bool]:
+    """运行解码命令（`remux` 非 None 时先起转封装进程，其 stdout 经管道接解码的 stdin），解码的 stderr 流式经
+    `digest_decode_log` 写进同目录临时文件，末尾附转封装的 stderr，再原子替换 `log_path`；返回
+    `(解码退出码, 转封装退出码, kept, swr_samples, diagnostics, log_overwritten)`，没有转封装时其退出码为 0。
+    替换前异常退出时清理临时文件，不破坏旧日志。"""
     partial_log = _partial(log_path)
     try:
-        with open(partial_log, "w", encoding="utf-8", newline="\n") as log, \
-                subprocess.Popen(contained(command), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
+        with open(partial_log, "w", encoding="utf-8", newline="\n") as log, ExitStack() as stack:
+            upstream = None
+            remux_err = None
+            if remux is not None:
+                log.write(f"$ {shlex.join(remux)} |\n")
+                remux_err = stack.enter_context(tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace"))
+                upstream = stack.enter_context(subprocess.Popen(contained(remux), stdin=subprocess.DEVNULL,
+                                                                stdout=subprocess.PIPE, stderr=remux_err))
             log.write(f"$ {shlex.join(command)}\n")
+            process = stack.enter_context(subprocess.Popen(
+                contained(command), stdin=upstream.stdout if upstream else subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace"))
+            if upstream is not None:
+                assert upstream.stdout is not None
+                upstream.stdout.close()  # 只留解码进程持有读端：它提前退出时转封装收到 SIGPIPE 结束
             assert process.stderr is not None
             try:
-                kept, swr_samples, diagnostics = digest_decode_log(process.stderr, log, track)
+                kept, swr_samples, diagnostics = digest_decode_log(process.stderr, log, input_index)
             except BaseException:
                 process.kill()
+                if upstream is not None:
+                    upstream.kill()
                 raise
             returncode = process.wait()
+            remux_code = upstream.wait() if upstream is not None else 0
+            if remux_err is not None:
+                remux_err.seek(0)
+                lines = remux_err.read().splitlines()
+                diagnostics["remux_stderr_lines"] = len(lines)
+                log.write(f"[kototoki] remux exit code {remux_code}, {len(lines)} stderr line(s)\n")
+                remux_log = _HeadTail("remux stderr", log)
+                for line in lines:
+                    remux_log.add(line)
+                remux_log.finish()
             log.flush()
             os.fsync(log.fileno())
         existed = log_path.exists()
         os.replace(partial_log, log_path)
-        return returncode, kept, swr_samples, diagnostics, existed
+        return returncode, remux_code, kept, swr_samples, diagnostics, existed
     finally:
         partial_log.unlink(missing_ok=True)
 
@@ -585,43 +650,96 @@ def extract_subtitle(video: Path, index: int, ffmpeg: Path, *, warnings: list[st
     return result.stdout
 
 
-def _wav_pcm(path: Path) -> tuple[int, int, str]:
-    """(采样率, 样本数, PCM 数据 SHA256)；要求单声道 16 bit。"""
+def _wav_pcm(path: Path) -> tuple[int, int, str, dict[str, float]]:
+    """(采样率, 样本数, PCM 数据 SHA256, 数字静音统计)；要求单声道 16 bit。静音统计：最长一段恰为 0 的连续样本
+    （`longest_s`、起点 `longest_start_s`）与全部为 0 的样本合计 `total_s`。"""
     digest = hashlib.sha256()
+    longest, longest_start, zeros, position = 0, 0, 0, 0
+    run_start: int | None = None  # 延续到块尾、尚未结束的零段起点
     with wave.open(str(path), "rb") as reader:
         if reader.getnchannels() != 1 or reader.getsampwidth() != 2:
             raise MediaError(f"Derived WAV is not mono PCM16: {path.name}")
         rate, samples = reader.getframerate(), reader.getnframes()
         while chunk := reader.readframes(1 << 16):
             digest.update(chunk)
-    return rate, samples, digest.hexdigest()
+            zero = np.frombuffer(chunk, dtype="<i2") == 0
+            zeros += int(zero.sum())
+            edges = np.diff(zero.astype(np.int8), prepend=np.int8(0), append=np.int8(0))
+            starts = np.flatnonzero(edges == 1) + position
+            ends = np.flatnonzero(edges == -1) + position
+            if run_start is not None:
+                if starts.size and starts[0] == position:
+                    starts[0] = run_start
+                elif position - run_start > longest:
+                    longest, longest_start = position - run_start, run_start
+                run_start = None
+            position += zero.size
+            if ends.size and ends[-1] == position:
+                run_start = int(starts[-1])
+                starts, ends = starts[:-1], ends[:-1]
+            if starts.size:
+                best = int(np.argmax(ends - starts))
+                if ends[best] - starts[best] > longest:
+                    longest, longest_start = int(ends[best] - starts[best]), int(starts[best])
+    if run_start is not None and position - run_start > longest:
+        longest, longest_start = position - run_start, run_start
+    silence = {"longest_s": round(longest / rate, 3), "longest_start_s": round(longest_start / rate, 3),
+               "total_s": round(zeros / rate, 3)}
+    return rate, samples, digest.hexdigest(), silence
+
+
+def check_silence(silence: Mapping[str, float]) -> None:
+    """最长数字静音超过 `MAX_DIGITAL_SILENCE_S` 判失败：多半是解码器卡在全零输出（kototoki-29z）。"""
+    if silence["longest_s"] > MAX_DIGITAL_SILENCE_S:
+        raise MediaError(f"Decoded audio has {silence['longest_s'] / 60:.1f} min of digital silence from "
+                         f"{silence['longest_start_s']:.1f} s (limit {MAX_DIGITAL_SILENCE_S / 60:.0f} min); "
+                         f"the decoder likely got stuck; see {EXTRACT_LOG}")
 
 
 def extract(path: Path, work_dir: Path, probe_result: Probe, config: Config) -> Extract:
     """从输入容器按绝对流索引解码，补齐时间轴、下混、重采样为 `audio-16k.wav`，精简后的解码日志原子写 `extract.log`。
+    AAC 音轨先流复制成 MPEG-TS、经管道解码（`recipes.MEDIA["remux"]`）。
 
-    时长校验在替换目标之前完成：截断时不留下 `audio-16k.wav`，只留日志。
+    时长与数字静音校验在替换目标之前完成：失败时不留下 `audio-16k.wav`，只留日志。
     """
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     target, log_path = work_dir / AUDIO_16K, work_dir / EXTRACT_LOG
     partial = _partial(target)
     track = probe_result.audio
-    command = derive_command(config.paths.ffmpeg, Path(path), track, partial)  # 不支持的下混布局在此失败，不运行 ffmpeg
+    derive_filter(track)  # 不支持的下混布局在此失败，不运行 ffmpeg
+    remux = offset = None
+    if remuxed(track):
+        result = _run(first_packet_command(config.paths.ffprobe, Path(path), track.index))
+        if result.returncode != 0:
+            raise MediaError(f"ffprobe first-packet read failed ({result.returncode}): {result.stderr.strip()}")
+        # ffmpeg 的输入零点是容器 start_time（未知时为 0）；TS 输入的零点是首包，平移回去
+        offset = parse_first_pts(json.loads(result.stdout)) - (probe_result.container_start_time or 0.0)
+        remux = remux_command(config.paths.ffmpeg, Path(path), track)
+    command = derive_command(config.paths.ffmpeg, Path(path), track, partial, offset)
+    input_index = track.index if remux is None else 0
     overwritten: list[str] = []
     try:
-        returncode, kept, swr_samples, diagnostics, log_overwritten = _run_decode(command, log_path, track)
+        returncode, remux_code, kept, swr_samples, diagnostics, log_overwritten = _run_decode(
+            command, log_path, input_index, remux)
         if log_overwritten:
             overwritten.append(EXTRACT_LOG)
         if returncode != 0:
             raise MediaError(f"ffmpeg decode failed ({returncode}); see {EXTRACT_LOG}")
-        rate, samples, pcm_sha256 = _wav_pcm(partial)
+        if remux_code != 0:
+            raise MediaError(f"ffmpeg MPEG-TS remux failed ({remux_code}); see {EXTRACT_LOG}")
+        rate, samples, pcm_sha256, silence = _wav_pcm(partial)
+        diagnostics["digital_silence"] = silence
         if rate != recipes.SAMPLE_RATE:
             raise MediaError(f"Derived WAV sample rate is {rate}, expected {recipes.SAMPLE_RATE}")
         decoded_s = samples / rate
         warnings = check_duration(decoded_s, probe_result.duration_s, has_video=probe_result.has_video)
+        check_silence(silence)
         if errors := error_lines(diagnostics):
             warnings.append(f"ffmpeg reported {errors} error line(s) while decoding; see {EXTRACT_LOG}")
+        if diagnostics.get("remux_stderr_lines"):
+            warnings.append(f"ffmpeg MPEG-TS remux reported {diagnostics['remux_stderr_lines']} stderr line(s); "
+                            f"see {EXTRACT_LOG}")
         wav_existed = target.exists()
         os.replace(partial, target)
         if wav_existed:
@@ -635,5 +753,6 @@ def extract(path: Path, work_dir: Path, probe_result: Probe, config: Config) -> 
     return Extract(wav=target, log=log_path, sample_rate=rate, samples=samples,
                    pcm_sha256=pcm_sha256, decoded_duration_s=decoded_s,
                    duration_s=probe_result.duration_s, offset_s=float(recipes.MEDIA["offset_s"]),
-                   pan=pan_filter(track), compensation=parse_compensation(kept, swr_samples, track, decoded_s),
+                   pan=pan_filter(track),
+                   compensation=parse_compensation(kept, swr_samples, track, decoded_s, input_index),
                    warnings=tuple(warnings), diagnostics=diagnostics, overwritten=tuple(overwritten))

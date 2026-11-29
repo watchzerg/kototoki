@@ -25,7 +25,7 @@ covers:
 
 **下混常量**（`recipes.PAN`，进 `MEDIA` 因而进 hash）：单声道 `anull` 直通；双声道 `pan=mono|c0=0.5*c0+0.5*c1`；`5.1`、`5.1(side)`、`6.1`、`7.1` 用前左右 1、中置 0.707、环绕 0.707、丢 LFE 的权重除以权重和、向下截到 6 位小数，系数和 ≤ 1，满幅同相输入不削波。ffprobe 未给布局时按声道数取 `mono`／`stereo`／`5.1`／`7.1`（`recipes.LAYOUT_BY_CHANNELS`，嵌在 `MEDIA` 里）；其它布局（如 `5.0`、`quad`）报 `MediaError`。不用 `-ac 1`。
 
-**`MEDIA` 覆盖全部影响音频的规则**（id `media-pcm16k-v2`）：下混常量、声道布局映射、重采样、时长容差、采样率标错纠正规则（`sample_rate_correction`）与音轨选择条目（规则说明＋语言别名表 `LANGUAGE_ALIASES`；别名表定义在 `recipes.py`，`media.py` 读它，内嵌字幕选轨同用它）。
+**`MEDIA` 覆盖全部影响音频的规则**（id `media-pcm16k-v3`，ADR-0044）：下混常量、声道布局映射、时间轴补齐（`timeline_filter`）、AAC 经 MPEG-TS 转封装（`remux`）、重采样、时长容差、采样率标错纠正规则（`sample_rate_correction`）与音轨选择条目（规则说明＋语言别名表 `LANGUAGE_ALIASES`；别名表定义在 `recipes.py`，`media.py` 读它，内嵌字幕选轨同用它）。
 
 ## 代码与验证入口
 

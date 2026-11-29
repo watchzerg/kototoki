@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from array import array
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -12,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+import wave
 
 from kototoki import config, media, recipes
 
@@ -221,6 +224,8 @@ class SubprocessDiagnosticsTests(unittest.TestCase):
             log_path.write_text("old decode log\n", encoding="utf-8")
             wav_path.write_bytes(b"old wav")
             probe_result = media.parse_probe({"streams": [VIDEO, audio(1, "jpn")], "format": {"duration": "10.0"}}, "jpn")
+            # 非 AAC：单进程解码路径（AAC 的转封装管道由 full 层用真实 ffmpeg 覆盖）
+            probe_result = replace(probe_result, audio=replace(probe_result.audio, codec_name="flac"))
 
             class FakeProc:
                 def __init__(self, stderr_text: str, returncode: int, *, fail_read: bool = False) -> None:
@@ -263,11 +268,34 @@ class SubprocessDiagnosticsTests(unittest.TestCase):
                 return FakeProc("[info] ok\n", 0)
 
             with mock.patch("kototoki.media.subprocess.Popen", side_effect=fake_popen), \
-                    mock.patch("kototoki.media._wav_pcm", return_value=(16000, 160000, "a" * 64)):
+                    mock.patch("kototoki.media._wav_pcm",
+                               return_value=(16000, 160000, "a" * 64,
+                                             {"longest_s": 0.0, "longest_start_s": 0.0, "total_s": 0.0})):
                 result = media.extract(root / "a.mkv", work, probe_result, cfg)
             self.assertEqual(result.overwritten, ("extract.log", "audio-16k.wav"))
             self.assertEqual(wav_path.read_bytes(), b"new wav")
             self.assertEqual(list(work.glob(".*.partial*")), [])
+
+
+class DigitalSilenceTests(unittest.TestCase):
+    def test_longest_zero_run_spans_read_chunks_and_long_runs_fail(self) -> None:
+        rate = recipes.SAMPLE_RATE
+        # 1 s 有声、0.5 s 零、1 s 有声、10 s 零（跨过 65536 样本的读块边界）、1 s 有声
+        tone = [1000, -1000] * (rate // 2)
+        samples = tone + [0] * (rate // 2) + tone + [0] * (10 * rate) + tone
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.wav"
+            with wave.open(str(path), "wb") as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(rate)
+                writer.writeframes(array("h", samples).tobytes())
+            _, count, _, silence = media._wav_pcm(path)
+        self.assertEqual(count, len(samples))
+        self.assertEqual(silence, {"longest_s": 10.0, "longest_start_s": 2.5, "total_s": 10.5})
+        media.check_silence(silence)
+        with self.assertRaisesRegex(media.MediaError, "digital silence from 2.5 s"):
+            media.check_silence({**silence, "longest_s": media.MAX_DIGITAL_SILENCE_S + 1})
 
 
 if __name__ == "__main__":
