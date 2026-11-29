@@ -535,6 +535,7 @@ class LockTests(JobCase):
             self.run_job()
         err = io.StringIO()
         with mock.patch("kototoki.__main__.load", return_value=self.config), \
+                mock.patch("kototoki.__main__.check_prerequisites"), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = cli.main([str(self.toml)])
         self.assertEqual(code, job.EXIT_GPU_LOCKED)
@@ -547,6 +548,20 @@ class LockTests(JobCase):
         self.assertEqual(self.config.gpu_lock.read_text(encoding="utf-8"), text)
         self.assertFalse((self.work_root / artifacts.LOCK).exists())  # 工作根锁已释放
 
+
+    def test_missing_strata_exits_before_taking_any_lock(self) -> None:
+        # Strata 要到 names 才用到；缺了必须在取锁、提取之前整批退出，不能白跑前面的阶段（kototoki-pym）
+        self.make_inputs("a.mkv")
+        err = io.StringIO()
+        with mock.patch("kototoki.__main__.load", return_value=self.config), \
+                mock.patch.dict(os.environ, {"PATH": str(self.work)}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = cli.main([str(self.toml)])
+        self.assertEqual(code, job.EXIT_CONFIG)
+        self.assertIn("strata not found on PATH", err.getvalue())
+        self.assertEqual(self.extracted, [])
+        self.assertFalse(self.work_root.exists())  # 没取工作根锁、没写运行日志
+        self.assertFalse(self.config.gpu_lock.exists())
 
 GREETING = {"entity_ja": "こんにちは", "kind": "other", "confidence": "high", "zh": "您好",
             "forms": [{"ja": "こんにちは", "zh": "您好"}], "zh_variants": ["你好"], "evidence": [1]}

@@ -79,6 +79,8 @@ gated = true                         # 可选：须用有权限账户的 HF_TOKE
 - 测试（core）：`tests/core/test_assets_manifest.py` 钉住 `kototoki/plan.py` 的模型文件 SHA256 表 == 清单。`scripts/assets.py` 的下载、SHA 不符清理、门控令牌与离线核对自 2026-11-22 测试精简后没有测试。
 - **外部前置：Strata**（产品翻译，[ADR-0029](../adr/0029-translate-per-cue-resolution.md)、[ADR-0021](../adr/0021-q3-strata-names-baseline.md)）：Strata 0.2 版本线（本机 0.2.13.1／build 0.1.59.1）用其安装器装好，`strata` 在 PATH 上（`~/.local/bin/strata`），状态与日志在 `~/.local/state/strata/`，翻译模型 `qwen3.8-flash-next-iq3_s` 在 Strata 自己的数据目录；两者都**不在 `assets.toml` 里**，`install`／`fetch-models`／`verify-assets` 不管它们，由用户安装与维护。
 
+  产品入口在取锁之前核对 `strata` 在 PATH 上，找不到即退出码 2；用 `systemd-run --user` 启动时 PATH 要经 `~/.config/environment.d/` 补上 `~/.local/bin`（见[开发工作流](workflow.md#长任务与-worktree)）。
+
   产品启动翻译时按 ADR-0021「Q3 服务与运行顺序」核对版本线、run config 与上下文（端口与接入检查的细节见 Strata session），不符即拒绝运行；0.2 线内升级 Strata 不改配方身份（实际版本只记进 `strata.json`，ADR-0034「Strata 版本」），换版本线或换模型须新决定。启动前的显存、内存门槛与启动步骤见 [Strata session](../architecture/modules/strata-session.md#当前行为规格)。
 - 真实模型验证（Q2 首用 smoke）`mise run smoke translate_product`（`scripts/smoke/translate_product.py`）走 Strata 在产品翻译代码上跑合成句，是翻译的分钟级入口。
 

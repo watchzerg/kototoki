@@ -83,7 +83,7 @@ seed = 20261019                         # 0 < seed < 2**31；改 seed 即重建�
 - 字符串键须为非空字符串，布尔键只接受 `true` 或 `false`。整数键只接受整数，浮点键接受有限的整数或浮点数。数值键拒绝布尔值。`extensions` 须为非空字符串列表。
 - 配置加载时检查数值范围。`run.extract_workers` ≥ 1，`run.stable_check_s` ≥ 0。`[cues]` 的 `max_chars` ≥ 1，`max_duration_s` > 0，其余时长 ≥ 0。`cues.build_cues` 调用同一套 cue 校验逻辑。`stt.engine` 只接受 `w0`、`x0` 或 `cross`。`[translate] seed` 与 `[names] seed` 须满足 0 < seed < 2**31。配置值非法、TOML 语法错误或文件读不到时均报 `ConfigError`。
 - 路径：用户写出的相对路径按配置文件所在目录解析；省略的键用默认值，其中相对路径按仓库根解析（配置文件放仓库外时默认模型目录与 ffmpeg 仍可用）。`[vad]`、`[asr.w0]`、`[asr.x0]`、`[align]` 的模型路径为相对路径时相对于 `paths.models_root`。
-- 启动检查（`__main__`，失败即退出码 2）：`input_dir` 必须是已存在的目录，且不得位于仓库内（`.local/` 除外）；`work_dir` 不得位于仓库内（`.local/` 除外），也不得位于 `input_dir` 内（含二者相同）。
+- 启动检查（`__main__`，失败即退出码 2）：`input_dir` 必须是已存在的目录，且不得位于仓库内（`.local/` 除外）；`work_dir` 不得位于仓库内（`.local/` 除外），也不得位于 `input_dir` 内（含二者相同）；`strata` 必须能在 PATH 上找到（`shutil.which`），否则要到 names 阶段才失败，前面的阶段白跑（kototoki-pym）。
 - 不可配置：GPU 锁固定为仓库内 `.local/gpu.lock`；破除残留锁只认环境变量 `KOTOTOKI_BREAK_STALE_LOCK=1`，只对本次运行生效（配置里的开关是粘性的，每次都会自动破锁，因此不放配置文件）。翻译与建表的模型与端口由 Strata 管理（见 [Strata session](../strata-session.md#当前行为规格)），没有对应键。
 
 ## 暴露与冻结的边界

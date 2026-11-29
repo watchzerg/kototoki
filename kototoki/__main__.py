@@ -1,13 +1,16 @@
 """`python -m kototoki [kototoki.toml]`：读配置、检查工作目录位置、跑一批（规格 §1、§10）。
 
-退出码见 `kototoki.job`：0 全部成功；1 有文件失败；2 配置或工作目录不可用；3 同一目标目录已有编排器在运行；4 GPU 锁冲突；128＋信号编号：运行期间被 SIGTERM（143）或 SIGHUP（129）终止（运行日志以 ABORTED 与 summary 收尾，锁已释放）。
+退出码见 `kototoki.job`：0 全部成功；1 有文件失败；2 配置、输入／工作目录或外部前置不可用；3 同一目标目录已有编排器在运行；4 GPU 锁冲突；128＋信号编号：运行期间被 SIGTERM（143）或 SIGHUP（129）终止（运行日志以 ABORTED 与 summary 收尾，锁已释放）。
 
 模块页：docs/architecture/modules/batch-orchestration.md。
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+import os
 from pathlib import Path
+import shutil
 import sys
 
 from kototoki import job
@@ -33,6 +36,14 @@ def check_work_dir(config: Config) -> None:
         raise ConfigError(f"[paths] work_dir must not be inside input_dir: {work}")
 
 
+def check_prerequisites(environ: Mapping[str, str] = os.environ) -> None:
+    """外部前置在占锁、占 GPU 之前核对（ADR-0034「外部前置」）：ffmpeg／ffprobe 已在 `config.load` 解析时查过，
+    这里查 Strata CLI。names 是第一个用到它的阶段，排在 asr／align／cues 之后，缺了要白跑十几小时才暴露（kototoki-pym）。"""
+    if shutil.which("strata", path=environ.get("PATH")) is None:
+        raise ConfigError("strata not found on PATH; install Strata (puts it in ~/.local/bin) and make sure that "
+                          "directory is on PATH, including for systemd user units (~/.config/environment.d)")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) > 1:
@@ -42,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         config = load(Path(args[0] if args else "kototoki.toml"))
         check_input_dir(config)
         check_work_dir(config)
+        check_prerequisites()
     except ConfigError as error:
         print(f"config error: {error}", file=sys.stderr)
         return job.EXIT_CONFIG

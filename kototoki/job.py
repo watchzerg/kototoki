@@ -58,7 +58,7 @@ from kototoki.workers.protocol import FileJob, Jobs, classify_launch, event_name
 
 EXIT_OK = 0
 EXIT_FAILED = 1           # 有文件在某阶段失败；其余文件照常发布
-EXIT_CONFIG = 2           # 配置文件、输入目录或工作目录不可用（__main__）
+EXIT_CONFIG = 2           # 配置文件、输入目录、工作目录或外部前置（strata）不可用（__main__）
 EXIT_WORK_LOCKED = 3      # 同一目标目录已有编排器在运行
 EXIT_GPU_LOCKED = 4       # `.local/gpu.lock` 被其他作业持有或残留
 

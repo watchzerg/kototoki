@@ -14,7 +14,7 @@ covers:
 
 退出码：
 
-- 0 全部成功；1 有文件失败（其余照常发布）；2 配置、输入目录或工作目录不可用；3 同一目标目录已有编排器在运行（`WorkLocked`，`EXIT_WORK_LOCKED`）。
+- 0 全部成功；1 有文件失败（其余照常发布）；2 配置、输入目录、工作目录或外部前置不可用（PATH 上找不到 `strata` 也在此列，取锁之前即退出）；3 同一目标目录已有编排器在运行（`WorkLocked`，`EXIT_WORK_LOCKED`）。
 - 4 GPU 锁冲突（`GpuLocked`）：整批结束，完整规则见[运行时规则](runtime-rules.md)的“锁”。
 - 128＋信号编号：运行期间收到 SIGTERM（143）或 SIGHUP（129，如 `systemctl --user stop`）。`job.run` 只在运行期间把这两个信号转成 `TerminatedBySignal`（`BaseException` 子类），按“逃出流程的异常”收尾（运行日志 `[run] ABORTED` 与 `[summary]`、两把锁释放、handler 复原），`__main__` 换算退出码，不进 `EXIT_*` 常量表；装在取工作根锁之前。
 - 源文件旁已有字幕而跳过、仍在写入的文件不改变退出码，后者只告警。
@@ -65,6 +65,6 @@ covers:
   - 测试精简（2026-11-22）后不再有测试覆盖：
     - 扫描与发布：`register_work_dir` 异常与早失败释放工作根锁、`stable_files` 单元、续跑后全部跳过、发布期出现字幕不覆盖、发布不跨目录移动、发布失败不写审计记录、`published.json` 内容、工作根按输入目录键控。
     - 阶段与失败：子进程环境、`fatal`／启动失败／退出码 1 缺事件的重启规则、读 worker 输出时中断回收 worker、无人处理的文件在发布失败、模型核对按阶段缓存、extract 失败与期间中断、临时文件清理、翻译失败隔离、`next_stage`／`advance` 调用次数、`media` hash 变而 PCM 不变时下游仍当前。
-    - 锁：工作根锁冲突、names／translate 阶段 GPU 锁冲突为进程级、残留锁与空锁的破除、锁内 pid 记录、用法与配置错误退出码 2。
+    - 锁：工作根锁冲突、names／translate 阶段 GPU 锁冲突为进程级、残留锁与空锁的破除、锁内 pid 记录、用法与配置错误退出码 2（含缺 `strata` 时取锁前退出）。
     - Strata 与翻译：共享 session 只启动一次并在翻译后停止、`StrataRefused`、中断时停止并释放锁、零 cue 文档不取锁与 session、建表失败与坏表的处理；内嵌字幕：跳过 extract 与 GPU 阶段、纯内嵌批次只为 Strata 取锁、续跑复用、两条路径互不复用 `ja.srt`（统一运行日志出口已由 `RunLogTests` 覆盖，其余细节见[运行日志](../run-logging-and-processes/run-log.md#代码与验证入口)）。
 - 未验证：被中断时 Strata 停止与显存核实的真实路径；names 阶段 x0 输出、其他作品与失败路径的真实运行；路径碰撞只经离线测试；中断取消提取、临时文件清理、空锁破除、补偿告警现无自动测试；内嵌字幕路径只用合成片段测过 SubRip 一种。

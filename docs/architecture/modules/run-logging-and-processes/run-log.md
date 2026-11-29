@@ -54,7 +54,7 @@ covers:
 - **编排的计划与复用行**：extract 复用已有派生 WAV（`probe.json` 当前、跳过提取）时 done 行追加 ` (reused)`；计划之后一行 INFO `[plan] N file(s) resume at: vad 3, names 2, translate 7, publish 1`，按阶段链顺序只列非零项（`publish` 是无语音直接发布），没有文件时为 `none`。既有产物无法读取或解析时 `is_current` 记 WARNING，覆盖既有产物、字幕、解码日志或派生 WAV 时记 INFO（含对象与原因），产物缺失或仅因身份字段不符重算时不单记差异明细。
 - **编排的翻译结果行**：每文件 `[translate] done <相对路径>[ (resumed)]: N cue(s), U untranslated, T.Ts`；`(resumed)` 表示全部批次早已完成、本次只读回译文未用模型；未翻译数大于 0 时为 WARNING。翻译子系统自己的行见[翻译子系统](../translation-subsystem.md)。
 - **子进程噪声**：`job.child_env` 在离线变量之外合入 `job.QUIET_ENV`（`TQDM_DISABLE=1`、`HF_HUB_DISABLE_PROGRESS_BARS=1`、`TRANSFORMERS_VERBOSITY=warning`），让 worker stderr 只留日志行；这组变量归编排。
-- **启动早期错误**：用法与配置错误、工作根锁冲突由 `__main__` 打印到 stderr（控制台流设 `errors="backslashreplace"`），以退出码区分，不写成日志行。GPU 锁冲突不属此类：它在 scan、extract 之后才可能发生，运行日志以 `[run] ABORTED: GpuLocked` 与 `[summary]` 收尾，`__main__` 另把原因打印到 stderr，退出码仍是 4。信号终止同样不属此类：运行日志已有 `ABORTED`，`__main__` 不再打印，只把退出码算成 128＋信号编号（SIGTERM 为 143）。
+- **启动早期错误**：用法与配置错误（含外部前置缺失）、工作根锁冲突由 `__main__` 打印到 stderr（控制台流设 `errors="backslashreplace"`），以退出码区分，不写成日志行。GPU 锁冲突不属此类：它在 scan、extract 之后才可能发生，运行日志以 `[run] ABORTED: GpuLocked` 与 `[summary]` 收尾，`__main__` 另把原因打印到 stderr，退出码仍是 4。信号终止同样不属此类：运行日志已有 `ABORTED`，`__main__` 不再打印，只把退出码算成 128＋信号编号（SIGTERM 为 143）。
 
 ## 代码与验证入口
 
